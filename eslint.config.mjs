@@ -13,6 +13,7 @@ export default tseslint.config(
       '**/dist/**',
       '**/.next/**',
       '**/coverage/**',
+      'apps/api/next-env.d.ts',
       'Frontend/**',
       'Photos/**',
       'playwright-report/**',
@@ -116,7 +117,7 @@ export default tseslint.config(
     ...tseslint.configs.disableTypeChecked,
   },
   {
-    files: ['**/*.cjs'],
+    files: ['**/*.{cjs,mjs}'],
     languageOptions: {
       globals: {
         ...globals.node,
