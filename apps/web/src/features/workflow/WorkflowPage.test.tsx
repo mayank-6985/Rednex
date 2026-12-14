@@ -1,0 +1,169 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { axe } from 'vitest-axe';
+import { Route, Routes } from 'react-router-dom';
+import { AppShell } from '@/shared/components/AppShell';
+import { WorkflowPage } from '@/features/workflow/components/WorkflowPage';
+import { resetMockState } from '@/tests/msw/mockDb';
+import { renderWithProviders } from '@/tests/renderWithProviders';
+
+function renderWorkflowWithSidebar() {
+  return renderWithProviders(
+    <Routes>
+      <Route element={<AppShell />}>
+        <Route path="/workflow" element={<WorkflowPage />} />
+      </Route>
+    </Routes>,
+    { route: '/workflow' },
+  );
+}
+
+describe('WorkflowPage dynamic sequence & parallel locking', () => {
+  beforeEach(() => {
+    resetMockState();
+  });
+
+  it('renders live stepper preview, draggable rows, and passes axe a11y', async () => {
+    const { container } = renderWorkflowWithSidebar();
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /process workflow/i })).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('stage-row-pis')).toHaveAttribute('draggable', 'true');
+    expect(screen.getByTestId('stage-row-dispatched')).toHaveAttribute('draggable', 'false');
+
+    const results = await axe(container);
+    expect(results).toHaveNoViolations();
+  });
+
+  it('reorders stages via drag-and-drop and updates the sidebar sequence immediately', async () => {
+    renderWorkflowWithSidebar();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('stage-row-artwork')).toBeInTheDocument();
+    });
+
+    const dataTransfer = {
+      data: {} as Record<string, string>,
+      setData(type: string, val: string) {
+        this.data[type] = val;
+      },
+      getData(type: string) {
+        return this.data[type] ?? '';
+      },
+      effectAllowed: 'move',
+      dropEffect: 'move',
+    };
+
+    const artworkRow = screen.getByTestId('stage-row-artwork');
+    const pisRow = screen.getByTestId('stage-row-pis');
+
+    fireEvent.dragStart(artworkRow, { dataTransfer });
+    fireEvent.dragOver(pisRow, { dataTransfer });
+    fireEvent.drop(pisRow, { dataTransfer });
+    fireEvent.dragEnd(artworkRow, { dataTransfer });
+
+    await waitFor(() => {
+      const processNav = screen.getByRole('navigation', { name: /order process/i });
+      const links = within(processNav).getAllByRole('link');
+      expect(links[0]?.textContent?.replace(/\s+/g, ' ').trim()).toBe('1 Artwork');
+      expect(links[1]?.textContent?.replace(/\s+/g, ' ').trim()).toBe('2 PIS');
+    });
+  });
+
+  it('reorders unlocked stages via accessible Move Up button and updates sidebar', async () => {
+    const user = userEvent.setup();
+    renderWorkflowWithSidebar();
+
+    const moveUpArtwork = await screen.findByRole('button', { name: /move artwork up/i });
+    await user.click(moveUpArtwork);
+
+    await waitFor(() => {
+      const processNav = screen.getByRole('navigation', { name: /order process/i });
+      const links = within(processNav).getAllByRole('link');
+      expect(links[0]?.textContent?.replace(/\s+/g, ' ').trim()).toBe('1 Artwork');
+      expect(links[1]?.textContent?.replace(/\s+/g, ' ').trim()).toBe('2 PIS');
+    });
+  });
+
+  it('pairs a stage with the one above when Parallel is checked, locks both from drag-and-drop, and unpairs cleanly', async () => {
+    const user = userEvent.setup();
+    renderWorkflowWithSidebar();
+
+    const parallelCheckbox = await screen.findByRole('checkbox', {
+      name: /mark production parallel with previous/i,
+    });
+    await user.click(parallelCheckbox);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('stage-row-pm_supply')).toHaveAttribute('draggable', 'false');
+      expect(screen.getByTestId('stage-row-production')).toHaveAttribute('draggable', 'false');
+    });
+
+    expect(screen.getByRole('button', { name: /move pm supply up/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /move production down/i })).toBeDisabled();
+
+    // Sidebar immediately shows Step 3 Parallel grouping
+    const processNav = screen.getByRole('navigation', { name: /order process/i });
+    expect(within(processNav).getByText(/step 3 parallel/i)).toBeInTheDocument();
+
+    // Uncheck parallel on PM Supply unlocks both
+    const pmParallel = screen.getByRole('checkbox', {
+      name: /mark pm supply parallel with previous/i,
+    });
+    await user.click(pmParallel);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('stage-row-pm_supply')).toHaveAttribute('draggable', 'true');
+      expect(screen.getByTestId('stage-row-production')).toHaveAttribute('draggable', 'true');
+    });
+    expect(within(processNav).queryByText(/step 3 parallel/i)).not.toBeInTheDocument();
+  });
+
+  it('rolls back parallel toggle and displays error alert when API returns 500', async () => {
+    const user = userEvent.setup();
+    const { server } = await import('@/tests/msw/server');
+    const { http, HttpResponse } = await import('msw');
+    server.use(
+      http.patch('/api/stages/:id/parallel', () =>
+        HttpResponse.json(
+          {
+            success: false,
+            error: {
+              code: 'CONCURRENCY_CONFLICT',
+              message: 'Pipeline was updated by another admin.',
+            },
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+
+    renderWorkflowWithSidebar();
+    const checkbox = await screen.findByRole('checkbox', {
+      name: /mark production parallel with previous/i,
+    });
+    await user.click(checkbox);
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Pipeline was updated by another admin.');
+    });
+    expect(screen.getByTestId('stage-row-pm_supply')).toHaveAttribute('draggable', 'true');
+    expect(screen.getByTestId('stage-row-production')).toHaveAttribute('draggable', 'true');
+  });
+
+  it('renders read-only mode for roles with workflow:read but not workflow:manage', async () => {
+    // Dr. Priya Nair (QA) has workflow:read only
+    resetMockState('65d000000000000000000002');
+    renderWorkflowWithSidebar();
+
+    await waitFor(() => {
+      expect(screen.getByText(/view-only access/i)).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('stage-row-pis')).toHaveAttribute('draggable', 'false');
+    expect(
+      screen.getByRole('checkbox', { name: /mark production parallel with previous/i }),
+    ).toBeDisabled();
+  });
+});

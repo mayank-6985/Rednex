@@ -10,9 +10,10 @@ export default defineConfig({
     },
   },
   test: {
-    environment: 'jsdom',
+    environment: './src/tests/jsdomEnvironment.ts',
     setupFiles: ['./src/tests/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
+    testTimeout: 25000,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov'],

@@ -1,0 +1,71 @@
+import { lazy, Suspense } from 'react';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import { useAuth } from '@/features/auth/hooks/useAuth';
+import { AppShell } from '@/shared/components/AppShell';
+import { Skeleton } from '@/shared/components/ui/primitives';
+
+const LoginPage = lazy(() =>
+  import('@/features/auth/components/LoginPage').then((m) => ({ default: m.LoginPage })),
+);
+const ChangePasswordPage = lazy(() =>
+  import('@/features/auth/components/ChangePasswordPage').then((m) => ({
+    default: m.ChangePasswordPage,
+  })),
+);
+const DashboardPage = lazy(() =>
+  import('@/features/dashboard/components/DashboardPage').then((m) => ({
+    default: m.DashboardPage,
+  })),
+);
+const WorkflowPage = lazy(() =>
+  import('@/features/workflow/components/WorkflowPage').then((m) => ({
+    default: m.WorkflowPage,
+  })),
+);
+const UsersPage = lazy(() =>
+  import('@/features/users/components/UsersPage').then((m) => ({ default: m.UsersPage })),
+);
+const AuditPage = lazy(() =>
+  import('@/features/audit/components/AuditPage').then((m) => ({ default: m.AuditPage })),
+);
+const OrdersPlaceholderPage = lazy(() =>
+  import('@/features/orders/components/OrdersPlaceholderPage').then((m) => ({
+    default: m.OrdersPlaceholderPage,
+  })),
+);
+
+function RouteLoader() {
+  return (
+    <div className="space-y-4 p-6" aria-busy="true" aria-label="Loading view">
+      <Skeleton className="h-8 w-52" />
+      <Skeleton className="h-44 w-full rounded-2xl" />
+    </div>
+  );
+}
+
+function ProtectedShell() {
+  const { isLoading, isAuthenticated, user } = useAuth();
+  if (isLoading) return <RouteLoader />;
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+  if (user?.mustChangePassword) return <Navigate to="/change-password" replace />;
+  return <AppShell />;
+}
+
+export function AppRouter() {
+  return (
+    <Suspense fallback={<RouteLoader />}>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/change-password" element={<ChangePasswordPage />} />
+        <Route element={<ProtectedShell />}>
+          <Route path="/" element={<DashboardPage />} />
+          <Route path="/workflow" element={<WorkflowPage />} />
+          <Route path="/users" element={<UsersPage />} />
+          <Route path="/audit" element={<AuditPage />} />
+          <Route path="/orders" element={<OrdersPlaceholderPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </Suspense>
+  );
+}
