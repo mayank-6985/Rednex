@@ -16,6 +16,7 @@
     "next-env.d.ts",
     "app/**/*.ts",
     "src/**/*.ts",
+    "scripts/**/*.ts",
     "tests/**/*.ts",
     ".next/types/**/*.ts"
   ],

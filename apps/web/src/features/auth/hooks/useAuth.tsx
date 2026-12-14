@@ -1,4 +1,5 @@
 import {
+  type AuthSessionDto,
   type AuthUserDto,
   type ChangePasswordRequest,
   type LoginRequest,
@@ -21,7 +22,7 @@ interface AuthContextValue {
   isLoading: boolean;
   isAuthenticated: boolean;
   can: (permission: string) => boolean;
-  loginMutation: ReturnType<typeof useMutation<AuthUserDto, Error, LoginRequest>>;
+  loginMutation: ReturnType<typeof useMutation<AuthSessionDto, Error, LoginRequest>>;
   logoutMutation: ReturnType<typeof useMutation<void, Error, void>>;
   changePasswordMutation: ReturnType<
     typeof useMutation<{ message: string }, Error, ChangePasswordRequest>
@@ -54,13 +55,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient, navigate]);
 
   const loginMutation = useMutation({
-    mutationFn: async (payload: LoginRequest) => {
-      const session = await login(payload);
-      return session.user;
-    },
-    onSuccess: (user) => {
-      queryClient.setQueryData(authQueryKeys.me(), { user, csrfToken: 'active' });
-      void queryClient.invalidateQueries({ queryKey: authQueryKeys.me() });
+    mutationFn: (payload: LoginRequest) => login(payload),
+    onSuccess: (session) => {
+      queryClient.setQueryData(authQueryKeys.me(), session);
     },
   });
 
@@ -76,8 +73,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const changePasswordMutation = useMutation({
     mutationFn: (payload: ChangePasswordRequest) => changePassword(payload),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: authQueryKeys.me() });
+    onSuccess: async () => {
+      queryClient.setQueryData<AuthSessionDto>(authQueryKeys.me(), (prev) =>
+        prev ? { ...prev, user: { ...prev.user, mustChangePassword: false } } : prev,
+      );
+      await queryClient.invalidateQueries({ queryKey: authQueryKeys.me() });
     },
   });
 

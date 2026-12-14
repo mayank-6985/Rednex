@@ -34,7 +34,8 @@ const CreateRolePermissionsField = memo(function CreateRolePermissionsField({
   catalog: PermissionCatalogGroupDto[];
   onChange: (next: string[]) => void;
 }) {
-  const watchedPerms = useWatch({ control, name: 'permissions' }) ?? [];
+  const rawWatchedPerms = useWatch({ control, name: 'permissions' });
+  const watchedPerms = useMemo(() => rawWatchedPerms ?? [], [rawWatchedPerms]);
   const permSet = useMemo(() => new Set(watchedPerms), [watchedPerms]);
 
   return (

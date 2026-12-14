@@ -23,8 +23,8 @@ export function LoginPage() {
 
   const onSubmit = (values: LoginRequest) => {
     loginMutation.mutate(values, {
-      onSuccess: (user) => {
-        if (user.mustChangePassword) {
+      onSuccess: (session) => {
+        if (session.user.mustChangePassword) {
           void navigate('/change-password', { replace: true });
         } else {
           void navigate('/', { replace: true });
