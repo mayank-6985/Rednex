@@ -3,6 +3,8 @@ import {
   AuthSessionDtoSchema,
   DashboardSummaryDtoSchema,
   PermissionCatalogGroupDtoSchema,
+  ProductBrandDtoSchema,
+  ProductLookupsDtoSchema,
   RoleDtoSchema,
   StageDefinitionDtoSchema,
   UserDtoSchema,
@@ -42,5 +44,15 @@ describe('MSW contract verification against @rednex/contracts', () => {
 
     const audit = await apiRequest('/api/audit-logs', { schema: z.array(AuditLogDtoSchema) });
     expect(audit.data.length).toBeGreaterThan(0);
+
+    const lookups = await apiRequest('/api/products/lookups', {
+      schema: ProductLookupsDtoSchema,
+    });
+    expect(lookups.data.manufacturers.length).toBe(4);
+
+    const products = await apiRequest('/api/products', {
+      schema: z.array(ProductBrandDtoSchema),
+    });
+    expect(products.data.length).toBe(5);
   });
 });

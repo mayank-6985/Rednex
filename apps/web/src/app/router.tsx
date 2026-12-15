@@ -33,6 +33,16 @@ const OrdersPlaceholderPage = lazy(() =>
     default: m.OrdersPlaceholderPage,
   })),
 );
+const ProductMasterPage = lazy(() =>
+  import('@/features/products/components/ProductMasterPage').then((m) => ({
+    default: m.ProductMasterPage,
+  })),
+);
+const NewBrandPage = lazy(() =>
+  import('@/features/products/components/NewBrandPage').then((m) => ({
+    default: m.NewBrandPage,
+  })),
+);
 
 function RouteLoader() {
   return (
@@ -63,6 +73,9 @@ export function AppRouter() {
           <Route path="/users" element={<UsersPage />} />
           <Route path="/audit" element={<AuditPage />} />
           <Route path="/orders" element={<OrdersPlaceholderPage />} />
+          <Route path="/product-master" element={<ProductMasterPage />} />
+          <Route path="/product-master/new" element={<NewBrandPage />} />
+          <Route path="/product-master/:id/edit" element={<NewBrandPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

@@ -47,4 +47,47 @@ describe('Orders stage SLA & Overdue tracking view', () => {
     });
     expect(screen.queryByText(/overdue by/i)).not.toBeInTheDocument();
   });
+
+  it('filters orders by SLA tabs, plant, search, and validates completion-day boundaries', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderWithProviders(<OrdersPlaceholderPage />, { route: '/orders' });
+
+    expect(await screen.findByText('RDX-BD-2026-12-0001')).toBeInTheDocument();
+
+    // Filter Overdue -> Due Soon -> All tabs
+    await user.click(screen.getByRole('button', { name: 'Overdue' }));
+    await waitFor(() => {
+      expect(screen.queryByText('RDX-GT-2026-11-0014')).not.toBeInTheDocument();
+      expect(screen.getByText('RDX-BD-2026-12-0001')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Due Soon' }));
+    await waitFor(() => {
+      expect(screen.getByText('RDX-GT-2026-11-0014')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'All' }));
+    await user.selectOptions(screen.getByLabelText(/^plant$/i), 'General');
+    const searchBox = screen.getByLabelText(/search orders/i);
+    await user.type(searchBox, 'nonexistent-order-xyz');
+    expect(await screen.findByText(/no matching orders found/i)).toBeInTheDocument();
+
+    await user.clear(searchBox);
+    expect(await screen.findByText('RDX-GT-2026-11-0014')).toBeInTheDocument();
+
+    // Validation inside completion days dialog + Cancel button
+    await user.click(
+      screen.getByRole('button', { name: /edit completion days for rdx-gt-2026-11-0014/i }),
+    );
+    const dialog = screen.getByRole('dialog');
+    const input = within(dialog).getByLabelText(/completion days/i);
+    await user.clear(input);
+    await user.type(input, '999');
+    await user.click(within(dialog).getByRole('button', { name: /save completion days/i }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/between 1 and 365/i);
+    await user.click(within(dialog).getByRole('button', { name: /cancel/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
 });

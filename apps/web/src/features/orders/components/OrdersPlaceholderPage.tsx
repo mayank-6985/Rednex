@@ -432,7 +432,7 @@ export function OrdersPlaceholderPage() {
               ? `Adjust completion days for ${editingOrder.orderNo} (${editingOrder.party}). Only Admins can change SLA targets.`
               : ''}
           </DialogDescription>
-          <form onSubmit={handleSaveDays} className="mt-4 space-y-4">
+          <form onSubmit={handleSaveDays} noValidate className="mt-4 space-y-4">
             {dialogError && (
               <p
                 role="alert"

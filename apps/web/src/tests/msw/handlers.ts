@@ -21,6 +21,10 @@ import {
   computeStageSlaStatus,
   hasPermission,
   resolveEffectivePermissions,
+  CreateProductBrandInputSchema,
+  ProductListQuerySchema,
+  UpdateProductBrandInputSchema,
+  UpdateProductStatusInputSchema,
   validateAndApplyReorder,
 } from '@rednex/contracts';
 import { http, HttpResponse } from 'msw';
@@ -794,5 +798,246 @@ export const handlers = [
       success: true,
       data: mapMockOrderDto(order, st),
     });
+  }),
+
+  http.get('/api/products/lookups', () => {
+    const auth = requireAuth(PERMISSIONS.PRODUCT_MASTER_READ);
+    if ('error' in auth) return auth.error;
+    return HttpResponse.json({
+      success: true,
+      data: {
+        packings: mockState.packings,
+        tabletShapes: mockState.tabletShapes,
+        manufacturers: mockState.manufacturers,
+      },
+    });
+  }),
+
+  http.get('/api/products', ({ request }) => {
+    const auth = requireAuth(PERMISSIONS.PRODUCT_MASTER_READ);
+    if ('error' in auth) return auth.error;
+    const url = new URL(request.url);
+    const parsed = ProductListQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+    if (!parsed.success) return fail(400, 'VALIDATION_ERROR', 'Invalid product query.');
+
+    const { page, limit, search, plant, productType, market, status } = parsed.data;
+    const searchLower = search?.toLowerCase();
+    const filtered = mockState.products
+      .filter((p) => {
+        if (plant !== 'All' && p.plant !== plant) return false;
+        if (
+          plant === 'All' &&
+          auth.actor.plantScope !== 'All' &&
+          p.plant !== auth.actor.plantScope
+        ) {
+          return false;
+        }
+        if (productType && p.productType !== productType) return false;
+        if (market && p.market !== market) return false;
+        if (status && p.status !== status) return false;
+        if (!searchLower) return true;
+        return (
+          (p.brandName ?? '').toLowerCase().includes(searchLower) ||
+          p.genericName.toLowerCase().includes(searchLower) ||
+          p.packageStyle.toLowerCase().includes(searchLower)
+        );
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    const total = filtered.length;
+    const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
+    const start = (page - 1) * limit;
+    return HttpResponse.json({
+      success: true,
+      data: filtered.slice(start, start + limit),
+      meta: { page, limit, total, totalPages },
+    });
+  }),
+
+  http.get('/api/products/:id', ({ params }) => {
+    const auth = requireAuth(PERMISSIONS.PRODUCT_MASTER_READ);
+    if ('error' in auth) return auth.error;
+    const product = mockState.products.find((p) => p.id === String(params.id));
+    if (!product) return fail(404, 'NOT_FOUND', 'Product brand not found.');
+    return HttpResponse.json({ success: true, data: product });
+  }),
+
+  http.post('/api/products', async ({ request }) => {
+    const auth = requireAuth(PERMISSIONS.PRODUCT_MASTER_MANAGE);
+    if ('error' in auth) return auth.error;
+    const parsed = CreateProductBrandInputSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) return fail(400, 'VALIDATION_ERROR', 'Invalid product specification.');
+
+    const input = parsed.data;
+    const manufacturer = mockState.manufacturers.find((m) => m.id === input.manufacturerId);
+    if (!manufacturer) return fail(404, 'NOT_FOUND', 'Selected manufacturer not found.');
+    const packingMaster = input.packingMasterId
+      ? (mockState.packings.find((pk) => pk.id === input.packingMasterId) ?? null)
+      : null;
+    if (input.packingMasterId && !packingMaster) {
+      return fail(404, 'NOT_FOUND', 'Selected packing specification not found.');
+    }
+    const tabletShapeMaster = input.tabletShapeMasterId
+      ? (mockState.tabletShapes.find((ts) => ts.id === input.tabletShapeMasterId) ?? null)
+      : null;
+    if (input.tabletShapeMasterId && !tabletShapeMaster) {
+      return fail(404, 'NOT_FOUND', 'Selected tablet shape not found.');
+    }
+
+    const now = new Date().toISOString();
+    const created = {
+      id: generateId('65b3'),
+      plant: input.plant,
+      productType: input.productType,
+      isBrandNameAvailable: input.isBrandNameAvailable,
+      brandName: input.isBrandNameAvailable ? (input.brandName ?? null) : null,
+      genericName: input.genericName,
+      packageStyle: input.packageStyle,
+      packingMaster,
+      tabletShapeMaster,
+      capsuleSize: input.capsuleSize ?? null,
+      capsuleColor: input.capsuleColor ?? null,
+      capsuleRemark: input.capsuleRemark ?? null,
+      bottleSpec: input.bottleSpec ?? null,
+      drySyrupCapSpec: input.drySyrupCapSpec ?? null,
+      sealingCapSpec: input.sealingCapSpec ?? null,
+      measuringCapSpec: input.measuringCapSpec ?? null,
+      lotionCapSpec: input.lotionCapSpec ?? null,
+      labelSpec: input.labelSpec ?? null,
+      externalSpec: input.externalSpec ?? null,
+      manufacturer,
+      hasLicenceNo: input.hasLicenceNo,
+      hasNeutralCode: input.hasNeutralCode,
+      market: input.market,
+      shelfLifeMonths: input.shelfLifeMonths,
+      packagingOptions: {
+        ...input.packagingOptions,
+        batches: input.packagingOptions.hasBatchNo ? input.packagingOptions.batches : [],
+      },
+      status: 'active' as const,
+      version: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    mockState.products.unshift(created);
+    recordAudit({
+      actor: auth.actor,
+      targetResource: 'product',
+      targetId: created.id,
+      action: 'create',
+      summary: `Created product ${created.brandName ?? created.genericName}`,
+      before: null,
+      after: {
+        plant: created.plant,
+        productType: created.productType,
+        brandName: created.brandName,
+      },
+    });
+    return HttpResponse.json({ success: true, data: created }, { status: 201 });
+  }),
+
+  http.patch('/api/products/:id', async ({ params, request }) => {
+    const auth = requireAuth(PERMISSIONS.PRODUCT_MASTER_MANAGE);
+    if ('error' in auth) return auth.error;
+    const parsed = UpdateProductBrandInputSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) return fail(400, 'VALIDATION_ERROR', 'Invalid product update.');
+
+    const existing = mockState.products.find((p) => p.id === String(params.id));
+    if (!existing) return fail(404, 'NOT_FOUND', 'Product brand not found.');
+    if (existing.version !== parsed.data.version) {
+      return fail(409, 'CONCURRENCY_CONFLICT', 'Product was modified by another user. Refresh.');
+    }
+
+    const input = parsed.data;
+    const manufacturer = mockState.manufacturers.find((m) => m.id === input.manufacturerId);
+    if (!manufacturer) return fail(404, 'NOT_FOUND', 'Selected manufacturer not found.');
+    const packingMaster = input.packingMasterId
+      ? (mockState.packings.find((pk) => pk.id === input.packingMasterId) ?? null)
+      : null;
+    if (input.packingMasterId && !packingMaster) {
+      return fail(404, 'NOT_FOUND', 'Selected packing specification not found.');
+    }
+    const tabletShapeMaster = input.tabletShapeMasterId
+      ? (mockState.tabletShapes.find((ts) => ts.id === input.tabletShapeMasterId) ?? null)
+      : null;
+    if (input.tabletShapeMasterId && !tabletShapeMaster) {
+      return fail(404, 'NOT_FOUND', 'Selected tablet shape not found.');
+    }
+
+    const before = {
+      plant: existing.plant,
+      productType: existing.productType,
+      brandName: existing.brandName,
+    };
+    Object.assign(existing, {
+      plant: input.plant,
+      productType: input.productType,
+      isBrandNameAvailable: input.isBrandNameAvailable,
+      brandName: input.isBrandNameAvailable ? (input.brandName ?? null) : null,
+      genericName: input.genericName,
+      packageStyle: input.packageStyle,
+      packingMaster,
+      tabletShapeMaster,
+      capsuleSize: input.capsuleSize ?? null,
+      capsuleColor: input.capsuleColor ?? null,
+      capsuleRemark: input.capsuleRemark ?? null,
+      bottleSpec: input.bottleSpec ?? null,
+      drySyrupCapSpec: input.drySyrupCapSpec ?? null,
+      sealingCapSpec: input.sealingCapSpec ?? null,
+      measuringCapSpec: input.measuringCapSpec ?? null,
+      lotionCapSpec: input.lotionCapSpec ?? null,
+      labelSpec: input.labelSpec ?? null,
+      externalSpec: input.externalSpec ?? null,
+      manufacturer,
+      hasLicenceNo: input.hasLicenceNo,
+      hasNeutralCode: input.hasNeutralCode,
+      market: input.market,
+      shelfLifeMonths: input.shelfLifeMonths,
+      packagingOptions: {
+        ...input.packagingOptions,
+        batches: input.packagingOptions.hasBatchNo ? input.packagingOptions.batches : [],
+      },
+      version: existing.version + 1,
+      updatedAt: new Date().toISOString(),
+    });
+    recordAudit({
+      actor: auth.actor,
+      targetResource: 'product',
+      targetId: existing.id,
+      action: 'update',
+      summary: `Updated product ${existing.brandName ?? existing.genericName}`,
+      before,
+      after: {
+        plant: existing.plant,
+        productType: existing.productType,
+        brandName: existing.brandName,
+      },
+    });
+    return HttpResponse.json({ success: true, data: existing });
+  }),
+
+  http.patch('/api/products/:id/status', async ({ params, request }) => {
+    const auth = requireAuth(PERMISSIONS.PRODUCT_MASTER_MANAGE);
+    if ('error' in auth) return auth.error;
+    const parsed = UpdateProductStatusInputSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) return fail(400, 'VALIDATION_ERROR', 'Invalid product status.');
+
+    const existing = mockState.products.find((p) => p.id === String(params.id));
+    if (!existing) return fail(404, 'NOT_FOUND', 'Product brand not found.');
+
+    const beforeStatus = existing.status;
+    existing.status = parsed.data.status;
+    existing.version += 1;
+    existing.updatedAt = new Date().toISOString();
+    recordAudit({
+      actor: auth.actor,
+      targetResource: 'product',
+      targetId: existing.id,
+      action: 'status_change',
+      summary: `${parsed.data.status === 'active' ? 'Activated' : 'Deactivated'} ${existing.brandName ?? existing.genericName}`,
+      before: { status: beforeStatus },
+      after: { status: existing.status },
+    });
+    return HttpResponse.json({ success: true, data: existing });
   }),
 ];
