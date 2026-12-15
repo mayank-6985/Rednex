@@ -10,6 +10,10 @@ const require = createRequire(import.meta.url);
 const indexMigration = require('../migrations/20261214000001-create-indexes.cjs') as {
   up: (db: mongoose.mongo.Db) => Promise<void>;
 };
+const productSlaMigration =
+  require('../migrations/20261215000002-product-master-and-order-sla.cjs') as {
+    up: (db: mongoose.mongo.Db) => Promise<void>;
+  };
 
 async function main() {
   const replSet = await MongoMemoryReplSet.create({
@@ -31,6 +35,7 @@ async function main() {
 
   await connectToDatabase(uri, dbName);
   await indexMigration.up(mongoose.connection.db!);
+  await productSlaMigration.up(mongoose.connection.db!);
   await runSeed();
   await disconnectDatabase();
 

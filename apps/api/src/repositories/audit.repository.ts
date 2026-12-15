@@ -20,7 +20,11 @@ const AuditLogSchema = new Schema<AuditLogDoc>(
     actorId: { type: Schema.Types.ObjectId, required: true },
     actorName: { type: String, required: true },
     actorEmail: { type: String, required: true },
-    targetResource: { type: String, enum: ['user', 'role', 'stage'], required: true },
+    targetResource: {
+      type: String,
+      enum: ['user', 'role', 'stage', 'order', 'product'],
+      required: true,
+    },
     targetId: { type: String, required: true },
     action: {
       type: String,
@@ -32,6 +36,8 @@ const AuditLogSchema = new Schema<AuditLogDoc>(
         'role_update',
         'stage_reorder',
         'stage_parallel_toggle',
+        'stage_target_days_update',
+        'order_sla_update',
       ],
       required: true,
     },

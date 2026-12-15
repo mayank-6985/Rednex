@@ -93,4 +93,43 @@ export const stageService = {
       return refreshed.map(toStageDto);
     });
   },
+
+  async updateTargetDays(
+    actor: AuthUserDto,
+    stageId: string,
+    targetDays: number,
+  ): Promise<StageDefinitionDto[]> {
+    return withTransaction(async (session) => {
+      const existing = await stageRepository.findById(stageId, session);
+      if (!existing) {
+        throw new AppError({ status: 404, code: 'NOT_FOUND', message: 'Stage not found.' });
+      }
+      if (existing.isTerminal) {
+        throw new AppError({
+          status: 409,
+          code: 'CONFLICT',
+          message: 'Terminal stages do not track completion days.',
+        });
+      }
+
+      await stageRepository.updateTargetDays(stageId, targetDays, session);
+      await auditLogRepository.append(
+        {
+          actorId: new mongoose.Types.ObjectId(actor.id),
+          actorName: actor.name,
+          actorEmail: actor.email,
+          targetResource: 'stage',
+          targetId: stageId,
+          action: 'stage_target_days_update',
+          summary: `Updated ${existing.label} completion days to ${targetDays}`,
+          before: { targetDays: existing.targetDays ?? null },
+          after: { targetDays },
+        },
+        session,
+      );
+
+      const refreshed = await stageRepository.findAll(session);
+      return refreshed.map(toStageDto);
+    });
+  },
 };
