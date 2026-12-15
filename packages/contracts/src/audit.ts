@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { PaginationQuerySchema } from './common.js';
 
-export const AuditTargetResourceSchema = z.enum(['user', 'role', 'stage']);
+export const AuditTargetResourceSchema = z.enum(['user', 'role', 'stage', 'order', 'product']);
 export type AuditTargetResource = z.infer<typeof AuditTargetResourceSchema>;
 
 export const AuditActionSchema = z.enum([
@@ -12,6 +12,8 @@ export const AuditActionSchema = z.enum([
   'role_update',
   'stage_reorder',
   'stage_parallel_toggle',
+  'stage_target_days_update',
+  'order_sla_update',
 ]);
 export type AuditAction = z.infer<typeof AuditActionSchema>;
 

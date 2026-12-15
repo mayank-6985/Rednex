@@ -52,6 +52,122 @@ export const ToggleStageParallelInputSchema = z
   .strict();
 export type ToggleStageParallelInput = z.infer<typeof ToggleStageParallelInputSchema>;
 
+export const UpdateStageTargetDaysInputSchema = z
+  .object({
+    targetDays: z.number().int().min(1).max(365),
+  })
+  .strict();
+export type UpdateStageTargetDaysInput = z.infer<typeof UpdateStageTargetDaysInputSchema>;
+
+export const StageSlaStateSchema = z.enum(['on_track', 'due_soon', 'overdue', 'completed']);
+export type StageSlaState = z.infer<typeof StageSlaStateSchema>;
+
+export interface StageSlaEvaluation {
+  dueAt: string | null;
+  daysRemaining: number | null;
+  overdueDays: number;
+  state: StageSlaState;
+  badgeLabel: string | null;
+  badgeTone: 'warning' | 'danger' | 'neutral' | null;
+}
+
+const MS_PER_DAY = 86_400_000;
+
+function toUtcDayEpoch(date: Date): number {
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+}
+
+/**
+ * Computes deadline & overdue state from a stage start timestamp and planned completion days.
+ * Warning threshold: `<= 2` days remaining (`Due in X days` / `Due today`).
+ */
+export function computeStageSlaStatus(
+  stageStartedAt: string | Date | null | undefined,
+  completionDays: number | null | undefined,
+  orderStatus: 'ACTIVE' | 'DISPATCHED' | 'CANCELLED',
+  now: Date = new Date(),
+): StageSlaEvaluation {
+  if (orderStatus !== 'ACTIVE') {
+    return {
+      dueAt: null,
+      daysRemaining: null,
+      overdueDays: 0,
+      state: 'completed',
+      badgeLabel: null,
+      badgeTone: null,
+    };
+  }
+  if (!stageStartedAt || completionDays === null || completionDays === undefined) {
+    return {
+      dueAt: null,
+      daysRemaining: null,
+      overdueDays: 0,
+      state: 'on_track',
+      badgeLabel: null,
+      badgeTone: null,
+    };
+  }
+
+  const startDate = stageStartedAt instanceof Date ? stageStartedAt : new Date(stageStartedAt);
+  if (Number.isNaN(startDate.getTime())) {
+    return {
+      dueAt: null,
+      daysRemaining: null,
+      overdueDays: 0,
+      state: 'on_track',
+      badgeLabel: null,
+      badgeTone: null,
+    };
+  }
+
+  const dueDate = new Date(startDate.getTime() + completionDays * MS_PER_DAY);
+  const diffDays = Math.round((toUtcDayEpoch(dueDate) - toUtcDayEpoch(now)) / MS_PER_DAY);
+
+  if (diffDays < 0) {
+    const overdueDays = Math.abs(diffDays);
+    return {
+      dueAt: dueDate.toISOString(),
+      daysRemaining: diffDays,
+      overdueDays,
+      state: 'overdue',
+      badgeLabel: `Overdue by ${overdueDays} ${overdueDays === 1 ? 'day' : 'days'}`,
+      badgeTone: 'danger',
+    };
+  }
+
+  if (diffDays === 0) {
+    return {
+      dueAt: dueDate.toISOString(),
+      daysRemaining: 0,
+      overdueDays: 0,
+      state: 'due_soon',
+      badgeLabel: 'Due today',
+      badgeTone: 'warning',
+    };
+  }
+
+  const unit = diffDays === 1 ? 'day' : 'days';
+  if (diffDays <= 2) {
+    return {
+      dueAt: dueDate.toISOString(),
+      daysRemaining: diffDays,
+      overdueDays: 0,
+      state: 'due_soon',
+      badgeLabel: `Due in ${diffDays} ${unit}`,
+      badgeTone: 'warning',
+    };
+  }
+
+  return {
+    dueAt: dueDate.toISOString(),
+    daysRemaining: diffDays,
+    overdueDays: 0,
+    state: 'on_track',
+    badgeLabel: `Due in ${diffDays} ${unit}`,
+    badgeTone: 'neutral',
+  };
+}
+
 export interface PipelineStepGroup {
   stepNumber: number;
   isParallel: boolean;
