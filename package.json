@@ -21,7 +21,7 @@
     "test:unit": "pnpm --filter @rednex/contracts test && pnpm --filter @rednex/web test",
     "test:integration": "pnpm --filter @rednex/api test",
     "test:coverage": "pnpm --filter @rednex/contracts test:coverage && pnpm --filter @rednex/web test:coverage && pnpm --filter @rednex/api test:coverage",
-    "test:e2e": "pnpm --filter @rednex/web test:e2e",
+    "test:e2e": "pnpm --filter @rednex/api build && pnpm --filter @rednex/web test:e2e",
     "prepare": "husky"
   },
   "devDependencies": {

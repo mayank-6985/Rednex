@@ -276,7 +276,7 @@ export function DashboardPage() {
             </div>
             <Link
               to="/workflow"
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-primary hover:bg-primary-soft transition-colors"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-primary transition-all duration-150 ease-out hover:bg-primary-soft active:scale-[0.97]"
             >
               Configure sequence <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
@@ -313,7 +313,7 @@ export function DashboardPage() {
                             <Link
                               key={stage.id}
                               to={stage.sidebarPath}
-                              className="group relative flex min-h-[84px] min-w-[126px] flex-col justify-between overflow-hidden rounded-xl border border-border-subtle bg-surface p-3.5 transition-all hover:border-primary-border hover:shadow-sm"
+                              className="group relative flex min-h-[84px] min-w-[126px] flex-col justify-between overflow-hidden rounded-xl border border-border-subtle bg-surface p-3.5 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-primary-border hover:shadow-sm active:scale-[0.985]"
                             >
                               <span
                                 className={cn('absolute inset-x-0 top-0 h-1', tone.accentBar)}
@@ -339,7 +339,7 @@ export function DashboardPage() {
                   <Link
                     key={stage.id}
                     to={stage.sidebarPath}
-                    className="group relative flex min-h-[96px] min-w-[128px] flex-1 flex-col justify-between overflow-hidden rounded-xl border border-border-subtle bg-surface-subtle/60 p-3.5 transition-all hover:border-primary-border hover:bg-surface hover:shadow-sm"
+                    className="group relative flex min-h-[96px] min-w-[128px] flex-1 flex-col justify-between overflow-hidden rounded-xl border border-border-subtle bg-surface-subtle/60 p-3.5 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-primary-border hover:bg-surface hover:shadow-sm active:scale-[0.985]"
                   >
                     <span
                       className={cn('absolute inset-x-0 top-0 h-1', tone.accentBar)}
@@ -415,7 +415,7 @@ export function DashboardPage() {
             </div>
           ) : (
             <>
-              <div className="hidden overflow-x-auto md:block">
+              <div className="rdx-scroll hidden overflow-x-auto md:block">
                 <table aria-label="Recent orders" className="w-full text-left">
                   <thead className="border-b border-border-subtle bg-surface-subtle/70">
                     {table.getHeaderGroups().map((headerGroup) => (

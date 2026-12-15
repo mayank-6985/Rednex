@@ -1,3 +1,4 @@
+import { validateAndApplyReorder } from '@rednex/contracts';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -84,6 +85,51 @@ describe('WorkflowPage dynamic sequence & parallel locking', () => {
       const links = within(processNav).getAllByRole('link');
       expect(links[0]?.textContent?.replace(/\s+/g, ' ').trim()).toBe('1 Artwork');
       expect(links[1]?.textContent?.replace(/\s+/g, ' ').trim()).toBe('2 PIS');
+    });
+  });
+
+  it('handles rapid consecutive Move Up clicks smoothly without locking unlocked controls', async () => {
+    const user = userEvent.setup();
+    const { server } = await import('@/tests/msw/server');
+    const { delay, http, HttpResponse } = await import('msw');
+    server.use(
+      http.patch('/api/stages/reorder', async ({ request }) => {
+        await delay(80);
+        const body = (await request.json()) as { orderedIds: string[] };
+        const { mockState: state } = await import('@/tests/msw/mockDb');
+        const next = validateAndApplyReorder(state.stages, body.orderedIds);
+        if (!next.ok) {
+          return HttpResponse.json(
+            { success: false, error: { code: 'VALIDATION_ERROR', message: next.message } },
+            { status: 400 },
+          );
+        }
+        state.stages = next.stages;
+        return HttpResponse.json({ success: true, data: state.stages });
+      }),
+    );
+
+    renderWorkflowWithSidebar();
+    const movePmUp = await screen.findByRole('button', { name: /move pm supply up/i });
+    await user.click(movePmUp);
+
+    // Must remain interactive right after first click while API request is in-flight
+    const movePmUpSecond = screen.getByRole('button', { name: /move pm supply up/i });
+    expect(movePmUpSecond).not.toBeDisabled();
+    await user.click(movePmUpSecond);
+
+    // Optimistic sidebar order updates immediately before server requests finish
+    await waitFor(() => {
+      const processNav = screen.getByRole('navigation', { name: /order process/i });
+      const links = within(processNav).getAllByRole('link');
+      expect(links[0]?.textContent?.replace(/\s+/g, ' ').trim()).toBe('1 PM Supply');
+      expect(links[1]?.textContent?.replace(/\s+/g, ' ').trim()).toBe('2 PIS');
+      expect(links[2]?.textContent?.replace(/\s+/g, ' ').trim()).toBe('3 Artwork');
+    });
+
+    // Wait for queued reorder API calls to finish so in-flight MSW handlers don't leak across tests
+    await waitFor(() => {
+      expect(screen.queryByText(/syncing sequence/i)).not.toBeInTheDocument();
     });
   });
 

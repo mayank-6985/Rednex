@@ -92,13 +92,14 @@ const StageRow = memo(function StageRow({
       onDrop={handleDrop}
       onDragEnd={onDragEnd}
       className={cn(
-        'flex flex-col gap-3 rounded-xl border bg-surface p-3.5 transition-all sm:flex-row sm:items-center sm:justify-between',
+        'flex flex-col gap-3 rounded-xl border bg-surface p-3.5 transition-all duration-200 ease-out sm:flex-row sm:items-center sm:justify-between',
         isDropTarget
-          ? 'border-primary-accent ring-2 ring-primary-border bg-primary-soft/50'
+          ? 'scale-[1.01] border-primary-accent ring-2 ring-primary-border bg-primary-soft/50 shadow-sm'
           : isLocked && stage.isParallel
             ? 'border-primary-border/80 bg-surface'
             : 'border-border-subtle',
-        isDraggable && 'cursor-grab active:cursor-grabbing hover:border-border-strong',
+        isDraggable &&
+          'cursor-grab active:cursor-grabbing hover:-translate-y-0.5 hover:border-border-strong hover:shadow-xs',
         isLocked && 'cursor-not-allowed',
       )}
     >
@@ -172,18 +173,18 @@ const StageRow = memo(function StageRow({
           <button
             type="button"
             aria-label={`Move ${stage.label} up`}
-            disabled={!canManage || !canMoveUp || isBusy}
+            disabled={!canManage || !canMoveUp}
             onClick={() => onMove(stage.id, -1)}
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-muted hover:bg-surface-subtle hover:text-ink disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-muted transition-all duration-150 ease-out hover:border-border-strong hover:bg-surface-subtle hover:text-ink active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 disabled:active:scale-100 cursor-pointer"
           >
             <ArrowUp className="h-4 w-4" aria-hidden="true" />
           </button>
           <button
             type="button"
             aria-label={`Move ${stage.label} down`}
-            disabled={!canManage || !canMoveDown || isBusy}
+            disabled={!canManage || !canMoveDown}
             onClick={() => onMove(stage.id, 1)}
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-muted hover:bg-surface-subtle hover:text-ink disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-muted transition-all duration-150 ease-out hover:border-border-strong hover:bg-surface-subtle hover:text-ink active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 disabled:active:scale-100 cursor-pointer"
           >
             <ArrowDown className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -353,7 +354,7 @@ export function WorkflowPage() {
     );
   }
 
-  const isBusy = reorderMutation.isPending || parallelMutation.isPending;
+  const isSyncing = reorderMutation.isPending || parallelMutation.isPending;
 
   return (
     <div className="space-y-6">
@@ -366,11 +367,18 @@ export function WorkflowPage() {
             dependent stages and lock them in place.
           </p>
         </div>
-        {!canManage && (
-          <Badge className="self-start border-warning-border bg-warning-soft text-warning sm:self-auto">
-            View-only access
-          </Badge>
-        )}
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          {isSyncing && (
+            <Badge className="border-primary-border bg-primary-soft text-primary animate-[rdx-enter_150ms_ease-out]">
+              Syncing sequence&hellip;
+            </Badge>
+          )}
+          {!canManage && (
+            <Badge className="border-warning-border bg-warning-soft text-warning">
+              View-only access
+            </Badge>
+          )}
+        </div>
       </div>
 
       {/* Live Order Stepper Preview */}
@@ -424,7 +432,7 @@ export function WorkflowPage() {
         <div
           role={feedback.type === 'error' ? 'alert' : 'status'}
           className={cn(
-            'flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
+            'animate-[rdx-enter_200ms_ease-out] flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
             feedback.type === 'error'
               ? 'border-danger-border bg-danger-soft text-danger'
               : 'border-primary-border bg-primary-soft text-primary',
@@ -477,7 +485,7 @@ export function WorkflowPage() {
                   canToggleParallel={canToggleParallel}
                   parallelDisabledReason={disabledReason}
                   isDropTarget={dropTargetId === stage.id && draggedId !== stage.id}
-                  isBusy={isBusy}
+                  isBusy={parallelMutation.isPending}
                   onDragStart={handleDragStart}
                   onDragOver={handleDragOver}
                   onDrop={handleDrop}

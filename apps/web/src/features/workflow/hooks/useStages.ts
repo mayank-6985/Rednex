@@ -38,11 +38,26 @@ export function useStages(enabled = true) {
 
 export function useReorderStages() {
   const queryClient = useQueryClient();
+  // Serialize rapid reorder API calls so earlier responses never overwrite newer clicks.
+  const queueState = useMemo(
+    () => ({
+      seq: 0,
+      chain: Promise.resolve(),
+    }),
+    [],
+  );
 
   return useMutation({
-    mutationFn: (orderedIds: string[]) => reorderStages({ orderedIds }),
-    onMutate: async (orderedIds) => {
-      await queryClient.cancelQueries({ queryKey: stagesQueryKeys.list() });
+    mutationFn: (orderedIds: string[]) => {
+      const next = queueState.chain.then(() => reorderStages({ orderedIds }));
+      queueState.chain = next.then(
+        () => undefined,
+        () => undefined,
+      );
+      return next;
+    },
+    onMutate: (orderedIds) => {
+      const reqSeq = ++queueState.seq;
       const previous = queryClient.getQueryData<StageDefinitionDto[]>(stagesQueryKeys.list());
       if (previous) {
         const preview = validateAndApplyReorder(previous, orderedIds);
@@ -50,16 +65,21 @@ export function useReorderStages() {
           queryClient.setQueryData(stagesQueryKeys.list(), preview.stages);
         }
       }
-      return { previous };
+      void queryClient.cancelQueries({ queryKey: stagesQueryKeys.list() });
+      return { previous, reqSeq };
     },
     onError: (_err, _orderedIds, context) => {
-      if (context?.previous) {
+      if (context?.reqSeq === queueState.seq && context.previous) {
         queryClient.setQueryData(stagesQueryKeys.list(), context.previous);
+      } else {
+        void queryClient.invalidateQueries({ queryKey: stagesQueryKeys.list() });
       }
     },
-    onSuccess: (updatedStages) => {
-      queryClient.setQueryData(stagesQueryKeys.list(), updatedStages);
-      void queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
+    onSuccess: (updatedStages, _orderedIds, context) => {
+      if (context?.reqSeq === queueState.seq) {
+        queryClient.setQueryData(stagesQueryKeys.list(), updatedStages);
+        void queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
+      }
     },
   });
 }

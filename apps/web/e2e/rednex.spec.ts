@@ -30,6 +30,17 @@ test.describe('Rednex full-stack E2E (real Next.js API + MongoMemoryReplSet + Vi
     await page.setViewportSize({ width: 1280, height: 800 });
 
     // 2. Dynamic Workflow Reorder + Parallel Checkbox Lock + Live Sidebar Sync
+    await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+    await expect(page.getByRole('button', { name: 'Expand sidebar' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    await page.getByRole('button', { name: 'Expand sidebar' }).click();
+    await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+
     await page.getByRole('link', { name: 'Process Workflow' }).click();
     await expect(page.getByRole('heading', { name: 'Process Workflow' })).toBeVisible();
 
