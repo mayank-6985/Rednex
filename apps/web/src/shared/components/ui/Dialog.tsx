@@ -14,7 +14,10 @@ export const DialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Overlay
     ref={ref}
-    className={cn('fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-[2px]', className)}
+    className={cn(
+      'fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-[2px] data-[state=open]:animate-[rdx-fade-in_200ms_ease-out] data-[state=closed]:animate-[rdx-fade-out_160ms_ease-in]',
+      className,
+    )}
     {...props}
   />
 ));
@@ -29,7 +32,7 @@ export const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        'fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border-subtle bg-surface p-6 shadow-xl focus:outline-none max-h-[90vh] overflow-y-auto',
+        'rdx-scroll fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border-subtle bg-surface p-6 shadow-xl focus:outline-none max-h-[90vh] overflow-y-auto data-[state=open]:animate-[rdx-dialog-in_220ms_cubic-bezier(0.22,1,0.36,1)] data-[state=closed]:animate-[rdx-dialog-out_160ms_ease-in]',
         className,
       )}
       {...props}
@@ -38,7 +41,7 @@ export const DialogContent = React.forwardRef<
       {!hideClose && (
         <DialogPrimitive.Close
           aria-label="Close dialog"
-          className="absolute right-4 top-4 inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-ink-subtle hover:bg-surface-subtle hover:text-ink"
+          className="absolute right-4 top-4 inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-ink-subtle transition-all duration-150 ease-out hover:bg-surface-subtle hover:text-ink active:scale-90 cursor-pointer"
         >
           <X className="h-4 w-4" />
         </DialogPrimitive.Close>

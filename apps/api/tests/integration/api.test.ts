@@ -2,6 +2,9 @@ import {
   AuditLogDtoSchema,
   AuthSessionDtoSchema,
   DashboardSummaryDtoSchema,
+  ProductBrandDtoSchema,
+  ProductLookupsDtoSchema,
+  RecentOrderDtoSchema,
   RoleDtoSchema,
   StageDefinitionDtoSchema,
   UserDtoSchema,
@@ -17,9 +20,16 @@ import { POST as logoutPost } from '../../app/api/auth/logout/route';
 import { GET as meGet } from '../../app/api/auth/me/route';
 import { POST as changePasswordPost } from '../../app/api/auth/change-password/route';
 import { GET as dashboardGet } from '../../app/api/dashboard/summary/route';
+import { GET as ordersGet } from '../../app/api/orders/route';
+import { PATCH as orderSlaPatch } from '../../app/api/orders/[id]/stage-sla/route';
+import { GET as productLookupsGet } from '../../app/api/products/lookups/route';
+import { GET as productsGet, POST as productsPost } from '../../app/api/products/route';
+import { GET as productGet, PATCH as productPatch } from '../../app/api/products/[id]/route';
+import { PATCH as productStatusPatch } from '../../app/api/products/[id]/status/route';
 import { GET as stagesGet } from '../../app/api/stages/route';
 import { PATCH as stagesReorderPatch } from '../../app/api/stages/reorder/route';
 import { PATCH as stageParallelPatch } from '../../app/api/stages/[id]/parallel/route';
+import { PATCH as stageTargetDaysPatch } from '../../app/api/stages/[id]/target-days/route';
 import { GET as usersGet, POST as usersPost } from '../../app/api/users/route';
 import { GET as userGet, PATCH as userPatch } from '../../app/api/users/[id]/route';
 import { PATCH as userStatusPatch } from '../../app/api/users/[id]/status/route';
@@ -41,6 +51,10 @@ const require = createRequire(import.meta.url);
 const indexMigration = require('../../migrations/20261214000001-create-indexes.cjs') as {
   up: (db: mongoose.mongo.Db) => Promise<void>;
 };
+const productSlaMigration =
+  require('../../migrations/20261215000002-product-master-and-order-sla.cjs') as {
+    up: (db: mongoose.mongo.Db) => Promise<void>;
+  };
 
 const ORIGIN = 'http://127.0.0.1:5173';
 let replSet: MongoMemoryReplSet;
@@ -119,6 +133,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
 
     await connectToDatabase();
     await indexMigration.up(mongoose.connection.db!);
+    await productSlaMigration.up(mongoose.connection.db!);
   });
 
   afterAll(async () => {
@@ -245,7 +260,14 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { data: unknown };
     const summary = DashboardSummaryDtoSchema.parse(body.data);
-    expect(summary.kpis).toEqual({ total: 10, active: 7, dispatched: 2, cancelled: 1 });
+    expect(summary.kpis).toEqual({
+      total: 10,
+      active: 7,
+      dispatched: 2,
+      cancelled: 1,
+      overdue: 4,
+      dueSoon: 2,
+    });
     expect(summary.stages).toHaveLength(8);
 
     // Stage + search filters
@@ -872,5 +894,653 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
       (await meGet(makeReq('http://127.0.0.1:3001/api/auth/me', { auth: qcSession }), emptyCtx))
         .status,
     ).toBe(403);
+  });
+
+  it('tracks stage completion days & SLA overdue status, restricted cleanly to Admin edits', async () => {
+    const admin = await loginAs('admin@rednexpharma.com', 'AdminPassword1!');
+    const designer = await loginAs('neha.kulkarni@rednexpharma.com', 'DesignPassword1!');
+    const ppmc = await loginAs('vikram.shah@rednexpharma.com', 'PpmcPassword1!');
+    const daily = await loginAs('anjali.rao@rednexpharma.com', 'DailyPassword1!');
+
+    // List stages and update completion days (Admin only)
+    const stagesRes = await stagesGet(
+      makeReq('http://127.0.0.1:3001/api/stages', { auth: admin }),
+      emptyCtx,
+    );
+    const stages = z
+      .array(StageDefinitionDtoSchema)
+      .parse(((await stagesRes.json()) as { data: unknown }).data);
+    const pis = stages.find((s) => s.key === 'pis')!;
+    const dispatched = stages.find((s) => s.key === 'dispatched')!;
+
+    // Non-admin cannot change default completion days
+    const designerStageDenied = await stageTargetDaysPatch(
+      makeReq(`http://127.0.0.1:3001/api/stages/${pis.id}/target-days`, {
+        method: 'PATCH',
+        auth: designer,
+        body: { targetDays: 10 },
+      }),
+      { params: Promise.resolve({ id: pis.id }) },
+    );
+    expect(designerStageDenied.status).toBe(403);
+
+    // Terminal stage target-days change blocked cleanly & missing stage 404
+    expect(
+      (
+        await stageTargetDaysPatch(
+          makeReq('http://127.0.0.1:3001/api/stages/507f1f77bcf86cd799439011/target-days', {
+            method: 'PATCH',
+            auth: admin,
+            body: { targetDays: 10 },
+          }),
+          { params: Promise.resolve({ id: '507f1f77bcf86cd799439011' }) },
+        )
+      ).status,
+    ).toBe(404);
+    const terminalDenied = await stageTargetDaysPatch(
+      makeReq(`http://127.0.0.1:3001/api/stages/${dispatched.id}/target-days`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { targetDays: 10 },
+      }),
+      { params: Promise.resolve({ id: dispatched.id }) },
+    );
+    expect(terminalDenied.status).toBe(409);
+
+    const updatedStagesRes = await stageTargetDaysPatch(
+      makeReq(`http://127.0.0.1:3001/api/stages/${pis.id}/target-days`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { targetDays: 12 },
+      }),
+      { params: Promise.resolve({ id: pis.id }) },
+    );
+    expect(updatedStagesRes.status).toBe(200);
+    const updatedStages = z
+      .array(StageDefinitionDtoSchema)
+      .parse(((await updatedStagesRes.json()) as { data: unknown }).data);
+    expect(updatedStages.find((s) => s.id === pis.id)?.targetDays).toBe(12);
+
+    // GET /api/orders with SLA filtering + Daily Reporter denial + Beta scoping
+    const dailyDenied = await ordersGet(
+      makeReq('http://127.0.0.1:3001/api/orders', { auth: daily }),
+      emptyCtx,
+    );
+    expect(dailyDenied.status).toBe(403);
+
+    const ppmcOrdersRes = await ordersGet(
+      makeReq('http://127.0.0.1:3001/api/orders?plant=General&sla=overdue', { auth: ppmc }),
+      emptyCtx,
+    );
+    expect(ppmcOrdersRes.status).toBe(200);
+    const ppmcOrders = z
+      .array(RecentOrderDtoSchema)
+      .parse(((await ppmcOrdersRes.json()) as { data: unknown }).data);
+    expect(ppmcOrders.length).toBeGreaterThan(0);
+    expect(ppmcOrders.every((o) => o.plant === 'Beta' && o.slaState === 'overdue')).toBe(true);
+
+    const artworkRes = await ordersGet(
+      makeReq('http://127.0.0.1:3001/api/orders?stage=artwork&sla=overdue', { auth: designer }),
+      emptyCtx,
+    );
+    expect(artworkRes.status).toBe(200);
+    const artworkOrders = z
+      .array(RecentOrderDtoSchema)
+      .parse(((await artworkRes.json()) as { data: unknown }).data);
+    const artworkOrder = artworkOrders.find((o) => o.orderNo === 'RDX-BD-2026-12-0001')!;
+    expect(artworkOrder.slaLabel).toMatch(/overdue by \d+ day/i);
+
+    // Filter due_soon & search on GET /api/orders + 404 on missing order SLA patch
+    const dueSoonRes = await ordersGet(
+      makeReq('http://127.0.0.1:3001/api/orders?sla=due_soon&search=Wellmet', { auth: admin }),
+      emptyCtx,
+    );
+    expect(dueSoonRes.status).toBe(200);
+    const dueSoonOrders = z
+      .array(RecentOrderDtoSchema)
+      .parse(((await dueSoonRes.json()) as { data: unknown }).data);
+    expect(dueSoonOrders.every((o) => o.slaState === 'due_soon')).toBe(true);
+
+    expect(
+      (
+        await orderSlaPatch(
+          makeReq('http://127.0.0.1:3001/api/orders/507f1f77bcf86cd799439011/stage-sla', {
+            method: 'PATCH',
+            auth: admin,
+            body: { stageCompletionDays: 10 },
+          }),
+          { params: Promise.resolve({ id: '507f1f77bcf86cd799439011' }) },
+        )
+      ).status,
+    ).toBe(404);
+
+    // Designer cannot edit order completion days (403); Admin can and clears Overdue state
+    const designerOrderDenied = await orderSlaPatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${artworkOrder.id}/stage-sla`, {
+        method: 'PATCH',
+        auth: designer,
+        body: { stageCompletionDays: 30 },
+      }),
+      { params: Promise.resolve({ id: artworkOrder.id }) },
+    );
+    expect(designerOrderDenied.status).toBe(403);
+
+    const badOrderDays = await orderSlaPatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${artworkOrder.id}/stage-sla`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { stageCompletionDays: 0 },
+      }),
+      { params: Promise.resolve({ id: artworkOrder.id }) },
+    );
+    expect(badOrderDays.status).toBe(400);
+
+    // Non-active (DISPATCHED / CANCELLED) orders cannot have completion days edited (409)
+    const allOrdersRes = await ordersGet(
+      makeReq('http://127.0.0.1:3001/api/orders', { auth: admin }),
+      emptyCtx,
+    );
+    const allOrders = z
+      .array(RecentOrderDtoSchema)
+      .parse(((await allOrdersRes.json()) as { data: unknown }).data);
+    const dispatchedOrder = allOrders.find((o) => o.status === 'DISPATCHED')!;
+    expect(
+      (
+        await orderSlaPatch(
+          makeReq(`http://127.0.0.1:3001/api/orders/${dispatchedOrder.id}/stage-sla`, {
+            method: 'PATCH',
+            auth: admin,
+            body: { stageCompletionDays: 10 },
+          }),
+          { params: Promise.resolve({ id: dispatchedOrder.id }) },
+        )
+      ).status,
+    ).toBe(409);
+
+    const adminOrderPatch = await orderSlaPatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${artworkOrder.id}/stage-sla`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { stageCompletionDays: 30, stageStartedAt: new Date().toISOString() },
+      }),
+      { params: Promise.resolve({ id: artworkOrder.id }) },
+    );
+    expect(adminOrderPatch.status).toBe(200);
+    const patchedDto = RecentOrderDtoSchema.parse(
+      ((await adminOrderPatch.json()) as { data: unknown }).data,
+    );
+    expect(patchedDto.stageCompletionDays).toBe(30);
+    expect(patchedDto.slaState).toBe('on_track');
+
+    // Audit entries recorded for stage & order SLA edits
+    const slaAudits = await auditLogsGet(
+      makeReq('http://127.0.0.1:3001/api/audit-logs?targetResource=order', { auth: admin }),
+      emptyCtx,
+    );
+    expect(slaAudits.status).toBe(200);
+    const parsedAudits = z
+      .array(AuditLogDtoSchema)
+      .parse(((await slaAudits.json()) as { data: unknown }).data);
+    expect(parsedAudits.some((a) => a.action === 'order_sla_update')).toBe(true);
+  });
+
+  it('serves Product Master CRUD, lookups, conditional rules, optimistic concurrency, IDOR & RBAC', async () => {
+    const admin = await loginAs('admin@rednexpharma.com', 'AdminPassword1!');
+    const designer = await loginAs('neha.kulkarni@rednexpharma.com', 'DesignPassword1!');
+    const ppmc = await loginAs('vikram.shah@rednexpharma.com', 'PpmcPassword1!');
+    const daily = await loginAs('anjali.rao@rednexpharma.com', 'DailyPassword1!');
+
+    // Daily reporter denied lookups & products
+    expect(
+      (
+        await productLookupsGet(
+          makeReq('http://127.0.0.1:3001/api/products/lookups', { auth: daily }),
+          emptyCtx,
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await productsGet(makeReq('http://127.0.0.1:3001/api/products', { auth: daily }), emptyCtx))
+        .status,
+    ).toBe(403);
+
+    // Designer has product_master:read -> reads lookups + list, cannot mutate
+    const lookupsRes = await productLookupsGet(
+      makeReq('http://127.0.0.1:3001/api/products/lookups', { auth: designer }),
+      emptyCtx,
+    );
+    expect(lookupsRes.status).toBe(200);
+    const lookups = ProductLookupsDtoSchema.parse(
+      ((await lookupsRes.json()) as { data: unknown }).data,
+    );
+    expect(lookups.packings).toHaveLength(4);
+    expect(lookups.tabletShapes).toHaveLength(4);
+    expect(lookups.manufacturers).toHaveLength(4);
+
+    // Plant-scoped PPMC user (Beta) cannot read General plant products
+    const ppmcList = await productsGet(
+      makeReq('http://127.0.0.1:3001/api/products?plant=General', { auth: ppmc }),
+      emptyCtx,
+    );
+    expect(ppmcList.status).toBe(200);
+    const ppmcItems = z
+      .array(ProductBrandDtoSchema)
+      .parse(((await ppmcList.json()) as { data: unknown }).data);
+    expect(ppmcItems.every((p) => p.plant === 'Beta')).toBe(true);
+
+    const adminAll = await productsGet(
+      makeReq(
+        'http://127.0.0.1:3001/api/products?plant=General&productType=Tablet&market=Export&status=active&search=WELLMET',
+        { auth: admin },
+      ),
+      emptyCtx,
+    );
+    const generalItems = z
+      .array(ProductBrandDtoSchema)
+      .parse(((await adminAll.json()) as { data: unknown }).data);
+    expect(generalItems.length).toBeGreaterThan(0);
+    const generalId = generalItems[0]!.id;
+
+    // Fetch single product (200), 400 on bad ID, 404 on unknown ID
+    expect(
+      (
+        await productGet(
+          makeReq(`http://127.0.0.1:3001/api/products/${generalId}`, { auth: admin }),
+          { params: Promise.resolve({ id: generalId }) },
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await productGet(makeReq('http://127.0.0.1:3001/api/products/bad-id', { auth: admin }), {
+          params: Promise.resolve({ id: 'bad-id' }),
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await productGet(
+          makeReq('http://127.0.0.1:3001/api/products/507f1f77bcf86cd799439011', { auth: admin }),
+          { params: Promise.resolve({ id: '507f1f77bcf86cd799439011' }) },
+        )
+      ).status,
+    ).toBe(404);
+
+    // PPMC Beta cannot directly GET a General product by ID (IDOR)
+    expect(
+      (
+        await productGet(
+          makeReq(`http://127.0.0.1:3001/api/products/${generalId}`, { auth: ppmc }),
+          { params: Promise.resolve({ id: generalId }) },
+        )
+      ).status,
+    ).toBe(403);
+
+    const validDrySyrupPayload = {
+      plant: 'Beta' as const,
+      productType: 'Dry Syrup' as const,
+      isBrandNameAvailable: true,
+      brandName: 'AMOXICLAV 228.5 SYRUP',
+      genericName: 'Amoxicillin + Clavulanate',
+      packageStyle: '30ML HDPE Bottle',
+      bottleSpec: {
+        sizeOfBottle: '30ML',
+        typeOfBottle: 'HDPE' as const,
+        colorOfBottle: 'White',
+      },
+      drySyrupCapSpec: {
+        typeOfCap: 'Plastic' as const,
+        plainOrPrinted: 'Printed' as const,
+        printedRemark: 'Rednex Seal',
+        diameterOfCap: '28' as const,
+      },
+      labelSpec: {
+        lengthMm: '95',
+        heightMm: '42',
+        wfi: true,
+      },
+      manufacturerId: lookups.manufacturers[0]!.id,
+      hasLicenceNo: true,
+      hasNeutralCode: false,
+      market: 'Export' as const,
+      shelfLifeMonths: 24 as const,
+      packagingOptions: {
+        monoBox: true,
+        hasMotherBox: true,
+        motherBoxNos: 48,
+        hasShrink: false,
+        insert: true,
+        hasColor: false,
+        hasFlavour: true,
+        flavourName: 'Banana',
+        hasBatchNo: true,
+        batches: [{ batchNo: 'AMX2601', mfgDate: '06/2026', expDate: '05/2028' }],
+      },
+    };
+
+    // Designer cannot create brand (lacks product_master:manage)
+    expect(
+      (
+        await productsPost(
+          makeReq('http://127.0.0.1:3001/api/products', {
+            method: 'POST',
+            auth: designer,
+            body: validDrySyrupPayload,
+          }),
+          emptyCtx,
+        )
+      ).status,
+    ).toBe(403);
+
+    // Invalid Beta + Liquid rejected 400
+    expect(
+      (
+        await productsPost(
+          makeReq('http://127.0.0.1:3001/api/products', {
+            method: 'POST',
+            auth: admin,
+            body: { ...validDrySyrupPayload, productType: 'Liquid' },
+          }),
+          emptyCtx,
+        )
+      ).status,
+    ).toBe(400);
+
+    // Non-existent manufacturer lookup ID -> 404
+    expect(
+      (
+        await productsPost(
+          makeReq('http://127.0.0.1:3001/api/products', {
+            method: 'POST',
+            auth: admin,
+            body: { ...validDrySyrupPayload, manufacturerId: '65b200000000000000009999' },
+          }),
+          emptyCtx,
+        )
+      ).status,
+    ).toBe(404);
+
+    // Valid creation returns 201 and strips _id/__v
+    const createdRes = await productsPost(
+      makeReq('http://127.0.0.1:3001/api/products', {
+        method: 'POST',
+        auth: admin,
+        body: validDrySyrupPayload,
+      }),
+      emptyCtx,
+    );
+    expect(createdRes.status).toBe(201);
+    const createdRaw = ((await createdRes.json()) as { data: Record<string, unknown> }).data;
+    expect('_id' in createdRaw).toBe(false);
+    expect('__v' in createdRaw).toBe(false);
+    const created = ProductBrandDtoSchema.parse(createdRaw);
+
+    // Optimistic concurrency conflict (409) & valid update (200)
+    expect(
+      (
+        await productPatch(
+          makeReq(`http://127.0.0.1:3001/api/products/${created.id}`, {
+            method: 'PATCH',
+            auth: admin,
+            body: { ...validDrySyrupPayload, packageStyle: 'Stale', version: 99 },
+          }),
+          { params: Promise.resolve({ id: created.id }) },
+        )
+      ).status,
+    ).toBe(409);
+
+    const updatedRes = await productPatch(
+      makeReq(`http://127.0.0.1:3001/api/products/${created.id}`, {
+        method: 'PATCH',
+        auth: admin,
+        body: {
+          ...validDrySyrupPayload,
+          packageStyle: '60ML HDPE Bottle',
+          version: created.version,
+        },
+      }),
+      { params: Promise.resolve({ id: created.id }) },
+    );
+    expect(updatedRes.status).toBe(200);
+    const updatedProduct = ProductBrandDtoSchema.parse(
+      ((await updatedRes.json()) as { data: unknown }).data,
+    );
+    expect(updatedProduct.packageStyle).toBe('60ML HDPE Bottle');
+
+    // Status deactivate -> 200 and Designer forbidden -> 403
+    expect(
+      (
+        await productStatusPatch(
+          makeReq(`http://127.0.0.1:3001/api/products/${created.id}/status`, {
+            method: 'PATCH',
+            auth: designer,
+            body: { status: 'inactive' },
+          }),
+          { params: Promise.resolve({ id: created.id }) },
+        )
+      ).status,
+    ).toBe(403);
+
+    const deactivatedRes = await productStatusPatch(
+      makeReq(`http://127.0.0.1:3001/api/products/${created.id}/status`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { status: 'inactive' },
+      }),
+      { params: Promise.resolve({ id: created.id }) },
+    );
+    expect(deactivatedRes.status).toBe(200);
+    expect(
+      ProductBrandDtoSchema.parse(((await deactivatedRes.json()) as { data: unknown }).data).status,
+    ).toBe('inactive');
+
+    // Reactivate product -> 200 and verify 404 on missing product mutation
+    const reactivatedRes = await productStatusPatch(
+      makeReq(`http://127.0.0.1:3001/api/products/${created.id}/status`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { status: 'active' },
+      }),
+      { params: Promise.resolve({ id: created.id }) },
+    );
+    expect(reactivatedRes.status).toBe(200);
+    expect(
+      (
+        await productStatusPatch(
+          makeReq('http://127.0.0.1:3001/api/products/507f1f77bcf86cd799439011/status', {
+            method: 'PATCH',
+            auth: admin,
+            body: { status: 'inactive' },
+          }),
+          { params: Promise.resolve({ id: '507f1f77bcf86cd799439011' }) },
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await productPatch(
+          makeReq('http://127.0.0.1:3001/api/products/507f1f77bcf86cd799439011', {
+            method: 'PATCH',
+            auth: admin,
+            body: { ...validDrySyrupPayload, version: 0 },
+          }),
+          { params: Promise.resolve({ id: '507f1f77bcf86cd799439011' }) },
+        )
+      ).status,
+    ).toBe(404);
+
+    // Tablet creation with packing + shape lookups & invalid lookup 404s + generic-only (no brandName)
+    const validTabletPayload = {
+      plant: 'Beta' as const,
+      productType: 'Tablet' as const,
+      isBrandNameAvailable: false,
+      brandName: null,
+      genericName: 'Paracetamol BP 500mg',
+      packageStyle: '10 X 10 Blister',
+      packingMasterId: lookups.packings[0]!.id,
+      tabletShapeMasterId: lookups.tabletShapes[0]!.id,
+      manufacturerId: lookups.manufacturers[0]!.id,
+      hasLicenceNo: true,
+      hasNeutralCode: true,
+      market: 'Domestic' as const,
+      mrp: '42.00',
+      shelfLifeMonths: 36 as const,
+      packagingOptions: {
+        monoBox: false,
+        hasMotherBox: false,
+        hasShrink: false,
+        insert: false,
+        hasColor: false,
+        hasFlavour: false,
+        hasBatchNo: false,
+        batches: [],
+      },
+    };
+    expect(
+      (
+        await productsPost(
+          makeReq('http://127.0.0.1:3001/api/products', {
+            method: 'POST',
+            auth: admin,
+            body: { ...validTabletPayload, packingMasterId: '65b000000000000000009999' },
+          }),
+          emptyCtx,
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await productsPost(
+          makeReq('http://127.0.0.1:3001/api/products', {
+            method: 'POST',
+            auth: admin,
+            body: { ...validTabletPayload, tabletShapeMasterId: '65b100000000000000009999' },
+          }),
+          emptyCtx,
+        )
+      ).status,
+    ).toBe(404);
+
+    const tabletCreated = await productsPost(
+      makeReq('http://127.0.0.1:3001/api/products', {
+        method: 'POST',
+        auth: admin,
+        body: validTabletPayload,
+      }),
+      emptyCtx,
+    );
+    expect(tabletCreated.status).toBe(201);
+    const tabletDto = ProductBrandDtoSchema.parse(
+      ((await tabletCreated.json()) as { data: unknown }).data,
+    );
+    expect(tabletDto.brandName).toBeNull();
+    expect(tabletDto.packingMaster?.idNo).toBe(lookups.packings[0]!.idNo);
+
+    // Bad ObjectIds -> 400 across SLA & Product routes
+    expect(
+      (
+        await stageTargetDaysPatch(
+          makeReq('http://127.0.0.1:3001/api/stages/bad-id/target-days', {
+            method: 'PATCH',
+            auth: admin,
+            body: { targetDays: 5 },
+          }),
+          { params: Promise.resolve({ id: 'bad-id' }) },
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await orderSlaPatch(
+          makeReq('http://127.0.0.1:3001/api/orders/bad-id/stage-sla', {
+            method: 'PATCH',
+            auth: admin,
+            body: { stageCompletionDays: 5 },
+          }),
+          { params: Promise.resolve({ id: 'bad-id' }) },
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await productPatch(
+          makeReq('http://127.0.0.1:3001/api/products/bad-id', {
+            method: 'PATCH',
+            auth: admin,
+            body: { ...validTabletPayload, version: 0 },
+          }),
+          { params: Promise.resolve({ id: 'bad-id' }) },
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await productStatusPatch(
+          makeReq('http://127.0.0.1:3001/api/products/bad-id/status', {
+            method: 'PATCH',
+            auth: admin,
+            body: { status: 'inactive' },
+          }),
+          { params: Promise.resolve({ id: 'bad-id' }) },
+        )
+      ).status,
+    ).toBe(400);
+
+    // Plant-scoped manager cannot create/mutate General plant product (IDOR -> 403)
+    const pmRoleRes = await rolesPost(
+      makeReq('http://127.0.0.1:3001/api/roles', {
+        method: 'POST',
+        auth: admin,
+        body: {
+          name: 'Beta Product Manager',
+          description: 'Manage Beta products only',
+          permissions: ['product_master:read', 'product_master:manage', 'dashboard:read'],
+        },
+      }),
+      emptyCtx,
+    );
+    expect(pmRoleRes.status).toBe(201);
+    const pmRole = RoleDtoSchema.parse(((await pmRoleRes.json()) as { data: unknown }).data);
+    await UserModel.updateOne(
+      { email: 'vikram.shah@rednexpharma.com' },
+      { $set: { roleId: new mongoose.Types.ObjectId(pmRole.id) } },
+    );
+    invalidatePermissionCache(ppmc.userId);
+    const betaMgr = await loginAs('vikram.shah@rednexpharma.com', 'PpmcPassword1!');
+    expect(
+      (
+        await productsPost(
+          makeReq('http://127.0.0.1:3001/api/products', {
+            method: 'POST',
+            auth: betaMgr,
+            body: { ...validTabletPayload, plant: 'General' },
+          }),
+          emptyCtx,
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await productStatusPatch(
+          makeReq(`http://127.0.0.1:3001/api/products/${generalId}/status`, {
+            method: 'PATCH',
+            auth: betaMgr,
+            body: { status: 'inactive' },
+          }),
+          { params: Promise.resolve({ id: generalId }) },
+        )
+      ).status,
+    ).toBe(403);
+
+    // Audit trail captures Product Master actions
+    const productAudits = await auditLogsGet(
+      makeReq('http://127.0.0.1:3001/api/audit-logs?targetResource=product', { auth: admin }),
+      emptyCtx,
+    );
+    expect(productAudits.status).toBe(200);
+    const pAuditList = z
+      .array(AuditLogDtoSchema)
+      .parse(((await productAudits.json()) as { data: unknown }).data);
+    expect(pAuditList.length).toBeGreaterThanOrEqual(3);
   });
 });

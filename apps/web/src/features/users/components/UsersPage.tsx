@@ -575,7 +575,7 @@ export function UsersPage() {
         <div
           role={feedback.type === 'error' ? 'alert' : 'status'}
           className={cn(
-            'flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
+            'animate-[rdx-enter_200ms_ease-out] flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
             feedback.type === 'error'
               ? 'border-danger-border bg-danger-soft text-danger'
               : 'border-primary-border bg-primary-soft text-primary',
@@ -590,21 +590,24 @@ export function UsersPage() {
         <TabsPrimitive.List className="inline-flex rounded-xl border border-border-subtle bg-surface p-1">
           <TabsPrimitive.Trigger
             value="users"
-            className="min-h-[38px] rounded-lg px-4 text-sm font-semibold text-ink-muted transition-colors data-[state=active]:bg-primary-soft data-[state=active]:text-primary cursor-pointer"
+            className="min-h-[38px] rounded-lg px-4 text-sm font-semibold text-ink-muted transition-all duration-150 ease-out active:scale-[0.97] data-[state=active]:bg-primary-soft data-[state=active]:text-primary cursor-pointer"
           >
             Users Directory
           </TabsPrimitive.Trigger>
           {canReadRoles && (
             <TabsPrimitive.Trigger
               value="roles"
-              className="min-h-[38px] rounded-lg px-4 text-sm font-semibold text-ink-muted transition-colors data-[state=active]:bg-primary-soft data-[state=active]:text-primary cursor-pointer"
+              className="min-h-[38px] rounded-lg px-4 text-sm font-semibold text-ink-muted transition-all duration-150 ease-out active:scale-[0.97] data-[state=active]:bg-primary-soft data-[state=active]:text-primary cursor-pointer"
             >
               Roles &amp; Permissions
             </TabsPrimitive.Trigger>
           )}
         </TabsPrimitive.List>
 
-        <TabsPrimitive.Content value="users" className="space-y-4 focus:outline-none">
+        <TabsPrimitive.Content
+          value="users"
+          className="animate-[rdx-enter_180ms_ease-out] space-y-4 focus:outline-none"
+        >
           <Card className="overflow-hidden">
             <div className="flex flex-col gap-3 border-b border-border-subtle p-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="relative flex-1 sm:max-w-sm">
@@ -672,7 +675,7 @@ export function UsersPage() {
               </div>
             ) : (
               <>
-                <div className="hidden overflow-x-auto md:block">
+                <div className="rdx-scroll hidden overflow-x-auto md:block">
                   <table aria-label="Users directory" className="w-full text-left text-sm">
                     <thead className="border-b border-border-subtle bg-surface-subtle/70 text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
                       {table.getHeaderGroups().map((hg) => (
@@ -692,7 +695,7 @@ export function UsersPage() {
                                   <button
                                     type="button"
                                     onClick={() => filterParams.toggleSort(sortableKey)}
-                                    className="inline-flex items-center gap-1 uppercase hover:text-ink cursor-pointer"
+                                    className="inline-flex items-center gap-1 uppercase transition-all duration-150 ease-out hover:text-ink active:scale-95 cursor-pointer"
                                   >
                                     {flexRender(
                                       header.column.columnDef.header,
@@ -774,7 +777,10 @@ export function UsersPage() {
         </TabsPrimitive.Content>
 
         {canReadRoles && (
-          <TabsPrimitive.Content value="roles" className="focus:outline-none">
+          <TabsPrimitive.Content
+            value="roles"
+            className="animate-[rdx-enter_180ms_ease-out] focus:outline-none"
+          >
             <RolesMatrixPanel />
           </TabsPrimitive.Content>
         )}

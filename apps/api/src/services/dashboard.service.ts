@@ -2,11 +2,11 @@ import {
   type AuthUserDto,
   type DashboardSummaryDto,
   type DashboardSummaryQuery,
-  type OrderBadgeDto,
+  computeStageSlaStatus,
 } from '@rednex/contracts';
 import type { FilterQuery } from 'mongoose';
 import { escapeRegex } from '@/lib/queryHelpers';
-import { type OrderDoc, orderRepository } from '@/repositories/order.repository';
+import { mapOrderDocToDto, type OrderDoc, orderRepository } from '@/repositories/order.repository';
 import { stageRepository, toStageDto } from '@/repositories/stage.repository';
 
 export const dashboardService = {
@@ -37,35 +37,36 @@ export const dashboardService = {
     const countsByKey = new Map(facet.stageCounts.map((entry) => [entry._id, entry.count]));
     const kpiRow = facet.kpis[0] ?? { total: 0, active: 0, dispatched: 0, cancelled: 0 };
 
-    const recentOrders = facet.recentOrders.map((order) => {
-      const stage = stageByKey.get(order.stageKey);
-      const badges: OrderBadgeDto[] = [];
-      if (order.status === 'CANCELLED') {
-        badges.push({ label: 'Cancelled', tone: 'danger' });
-      } else if (order.status === 'DISPATCHED') {
-        badges.push({ label: 'Dispatched', tone: 'success' });
-      } else {
-        badges.push({ label: stage?.label ?? order.stageKey, tone: 'primary' });
-      }
-      if (order.qaStatus === 'PENDING' && order.status !== 'CANCELLED') {
-        badges.push({ label: 'QA Pending', tone: 'warning' });
-      }
+    let overdueTotal = 0;
+    let dueSoonTotal = 0;
+    const slaBuckets = new Map<
+      string,
+      { pendingCount: number; overdueCount: number; dueSoonCount: number }
+    >();
 
-      return {
-        id: order._id.toHexString(),
-        orderNo: order.orderNo,
-        party: order.party,
-        brand: order.brand,
-        plant: order.plant,
-        stageKey: order.stageKey,
-        stageLabel: order.status === 'CANCELLED' ? 'Cancelled' : (stage?.label ?? order.stageKey),
-        stageColorToken: stage?.colorToken ?? 'slate',
-        status: order.status,
-        qaStatus: order.qaStatus,
-        orderDate: order.orderDate.toISOString().slice(0, 10),
-        badges,
+    for (const row of facet.activeSlaRows) {
+      const st = stageByKey.get(row.stageKey);
+      const effectiveDays = row.stageCompletionDays ?? st?.targetDays ?? null;
+      const sla = computeStageSlaStatus(row.stageStartedAt, effectiveDays, 'ACTIVE');
+      const bucket = slaBuckets.get(row.stageKey) ?? {
+        pendingCount: 0,
+        overdueCount: 0,
+        dueSoonCount: 0,
       };
-    });
+      bucket.pendingCount += 1;
+      if (sla.state === 'overdue') {
+        bucket.overdueCount += 1;
+        overdueTotal += 1;
+      } else if (sla.state === 'due_soon') {
+        bucket.dueSoonCount += 1;
+        dueSoonTotal += 1;
+      }
+      slaBuckets.set(row.stageKey, bucket);
+    }
+
+    const recentOrders = facet.recentOrders.map((order) =>
+      mapOrderDocToDto(order, stageByKey.get(order.stageKey)),
+    );
 
     return {
       kpis: {
@@ -73,12 +74,24 @@ export const dashboardService = {
         active: kpiRow.active,
         dispatched: kpiRow.dispatched,
         cancelled: kpiRow.cancelled,
+        overdue: overdueTotal,
+        dueSoon: dueSoonTotal,
       },
       stages,
-      pipelineCounts: stages.map((stage) => ({
-        ...stage,
-        count: countsByKey.get(stage.key) ?? 0,
-      })),
+      pipelineCounts: stages.map((stage) => {
+        const bucket = slaBuckets.get(stage.key) ?? {
+          pendingCount: 0,
+          overdueCount: 0,
+          dueSoonCount: 0,
+        };
+        return {
+          ...stage,
+          count: countsByKey.get(stage.key) ?? 0,
+          pendingCount: bucket.pendingCount,
+          overdueCount: bucket.overdueCount,
+          dueSoonCount: bucket.dueSoonCount,
+        };
+      }),
       recentOrders,
       generatedAt: new Date().toISOString(),
     };

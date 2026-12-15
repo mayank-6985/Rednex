@@ -84,6 +84,16 @@ export const stageRepository = {
       .sort({ displayOrder: 1 })
       .lean<StageDefinitionDoc[]>();
   },
+  async findById(id: string, session?: mongoose.ClientSession) {
+    return StageDefinitionModel.findById(id, null, { session }).lean<StageDefinitionDoc | null>();
+  },
+  async updateTargetDays(id: string, targetDays: number, session: mongoose.ClientSession) {
+    return StageDefinitionModel.findByIdAndUpdate(
+      id,
+      { $set: { targetDays }, $inc: { __v: 1 } },
+      { new: true, session },
+    ).lean<StageDefinitionDoc | null>();
+  },
   /**
    * Uses a two-phase bulkWrite (negative temporary displayOrder, then final positive
    * order) so the unique index on `displayOrder` never trips during atomic swaps.

@@ -36,6 +36,9 @@ export default async function globalSetup() {
   const webRoot = path.resolve(import.meta.dirname, '..');
   const apiRoot = path.resolve(webRoot, '..', 'api');
 
+  const apiLogs: string[] = [];
+  const webLogs: string[] = [];
+
   const apiProc = spawn(
     process.execPath,
     [
@@ -49,6 +52,8 @@ export default async function globalSetup() {
       stdio: ['pipe', 'pipe', 'pipe'],
     },
   );
+  apiProc.stdout?.on('data', (chunk) => apiLogs.push(String(chunk)));
+  apiProc.stderr?.on('data', (chunk) => apiLogs.push(String(chunk)));
 
   const webProc = spawn(
     process.execPath,
@@ -66,16 +71,36 @@ export default async function globalSetup() {
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );
+  webProc.stdout?.on('data', (chunk) => webLogs.push(String(chunk)));
+  webProc.stderr?.on('data', (chunk) => webLogs.push(String(chunk)));
 
   try {
-    await Promise.all([
-      waitForHttp('http://127.0.0.1:3002/api/health', 90_000),
-      waitForHttp('http://127.0.0.1:5174/login', 45_000),
+    const exitEarly = (proc: ChildProcess, name: string) =>
+      new Promise<never>((_, reject) => {
+        proc.once('exit', (code) => {
+          if (code !== null && code !== 0) {
+            reject(new Error(`${name} exited prematurely with code ${code}`));
+          }
+        });
+      });
+
+    await Promise.race([
+      Promise.all([
+        waitForHttp('http://127.0.0.1:3002/api/health', 90_000),
+        waitForHttp('http://127.0.0.1:5174/login', 45_000),
+      ]),
+      exitEarly(apiProc, 'e2e-api'),
+      exitEarly(webProc, 'vite'),
     ]);
   } catch (err) {
     killProcessTree(webProc);
     killProcessTree(apiProc);
-    throw err;
+    const detail = [
+      err instanceof Error ? err.message : String(err),
+      apiLogs.length ? `API logs:\n${apiLogs.join('')}` : 'API logs: <empty>',
+      webLogs.length ? `Web logs:\n${webLogs.join('')}` : 'Web logs: <empty>',
+    ].join('\n\n');
+    throw new Error(detail);
   }
 
   return async () => {

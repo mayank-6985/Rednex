@@ -85,7 +85,16 @@ export function useDashboardSummary() {
       stepNumber: group.stepNumber,
       isParallel: group.isParallel,
       parallelGroupId: group.parallelGroupId,
-      stages: group.stages.map((stage) => countsByKey.get(stage.key) ?? { ...stage, count: 0 }),
+      stages: group.stages.map(
+        (stage) =>
+          countsByKey.get(stage.key) ?? {
+            ...stage,
+            count: 0,
+            pendingCount: 0,
+            overdueCount: 0,
+            dueSoonCount: 0,
+          },
+      ),
     }));
   }, [query.data]);
 
@@ -131,4 +140,40 @@ export function useDashboardSummary() {
     clearFilters,
     pipelineSteps,
   };
+}
+
+export interface StageOverdueSummary {
+  pendingCount: number;
+  overdueCount: number;
+  dueSoonCount: number;
+}
+
+const EMPTY_STAGE_OVERDUE_MAP = new Map<string, StageOverdueSummary>();
+
+export function useStageOverdueMap(): Map<string, StageOverdueSummary> {
+  const { user, isLoading: authLoading } = useAuth();
+  const canReadDashboard = usePermission(PERMISSIONS.DASHBOARD_READ);
+  const plant: PlantFilter = user && user.plantScope !== 'All' ? user.plantScope : 'All';
+
+  const params = useMemo(() => ({ plant }), [plant]);
+
+  const query = useQuery<DashboardSummaryDto, Error, Map<string, StageOverdueSummary>>({
+    queryKey: dashboardQueryKeys.summary(params),
+    queryFn: ({ signal }) => fetchDashboardSummary(params, signal),
+    enabled: !authLoading && canReadDashboard,
+    staleTime: 30 * 1000,
+    select: (summary) => {
+      const map = new Map<string, StageOverdueSummary>();
+      for (const item of summary.pipelineCounts) {
+        map.set(item.key, {
+          pendingCount: item.pendingCount,
+          overdueCount: item.overdueCount,
+          dueSoonCount: item.dueSoonCount,
+        });
+      }
+      return map;
+    },
+  });
+
+  return query.data ?? EMPTY_STAGE_OVERDUE_MAP;
 }

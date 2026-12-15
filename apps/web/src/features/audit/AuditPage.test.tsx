@@ -27,6 +27,11 @@ describe('AuditPage', () => {
     await waitFor(() => {
       expect(screen.getByText(/no audit entries found/i)).toBeInTheDocument();
     });
+
+    await user.selectOptions(screen.getByLabelText(/filter audit logs by resource/i), 'product');
+    expect(screen.getByLabelText(/filter audit logs by resource/i)).toHaveValue('product');
+    await user.selectOptions(screen.getByLabelText(/filter audit logs by resource/i), 'order');
+    expect(screen.getByLabelText(/filter audit logs by resource/i)).toHaveValue('order');
   });
 
   it('blocks users without audit:read permission', async () => {

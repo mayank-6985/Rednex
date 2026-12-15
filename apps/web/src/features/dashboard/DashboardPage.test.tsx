@@ -125,6 +125,30 @@ describe('DashboardPage', () => {
     expect(screen.getByText(/no matching orders/i)).toBeInTheDocument();
   });
 
+  it('displays Overdue & Due Soon SLA warnings for Admin and stage-permitted users', async () => {
+    // 1. Admin sees overdue KPI, pipeline stage overdue/due-soon counts, and order SLA labels
+    const { unmount } = renderWithProviders(<DashboardPage />);
+    const table = await screen.findByRole('table', { name: /recent orders/i });
+    const artworkRow = within(table).getByText('RDX-BD-2026-12-0001').closest('tr')!;
+    expect(within(artworkRow).getByText(/overdue by \d+ day/i)).toBeInTheDocument();
+
+    const warningOrderRow = within(table).getByText('RDX-GT-2026-11-0014').closest('tr')!;
+    expect(within(warningOrderRow).getByText(/due (today|in \d+ day)/i)).toBeInTheDocument();
+
+    const kpiRegion = screen.getByRole('region', { name: /order summary metrics/i });
+    expect(within(kpiRegion).getByText(/delayed \/ overdue/i)).toBeInTheDocument();
+    unmount();
+
+    // 2. Designer (artwork:read only) sees Artwork deadline alert card/counts, not Dispatch overdue alerts
+    resetMockState('65d000000000000000000004');
+    renderWithProviders(<DashboardPage />);
+    const attentionRegion = await screen.findByRole('region', {
+      name: /process deadlines needing attention/i,
+    });
+    expect(within(attentionRegion).getByText(/artwork/i)).toBeInTheDocument();
+    expect(within(attentionRegion).queryByText(/dispatch/i)).not.toBeInTheDocument();
+  });
+
   it('restricts access for users without dashboard:read permission', async () => {
     resetMockState('65d000000000000000000008'); // Daily Reporter QA
     renderWithProviders(<DashboardPage />);

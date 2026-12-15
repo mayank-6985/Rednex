@@ -2,8 +2,12 @@ import {
   AuditLogDtoSchema,
   AuthSessionDtoSchema,
   DashboardSummaryDtoSchema,
+  NextOrderNumberDtoSchema,
   PermissionCatalogGroupDtoSchema,
+  ProductBrandDtoSchema,
+  ProductLookupsDtoSchema,
   RoleDtoSchema,
+  SalesOrderDetailDtoSchema,
   StageDefinitionDtoSchema,
   UserDtoSchema,
 } from '@rednex/contracts';
@@ -42,5 +46,26 @@ describe('MSW contract verification against @rednex/contracts', () => {
 
     const audit = await apiRequest('/api/audit-logs', { schema: z.array(AuditLogDtoSchema) });
     expect(audit.data.length).toBeGreaterThan(0);
+
+    const lookups = await apiRequest('/api/products/lookups', {
+      schema: ProductLookupsDtoSchema,
+    });
+    expect(lookups.data.manufacturers.length).toBe(4);
+
+    const products = await apiRequest('/api/products', {
+      schema: z.array(ProductBrandDtoSchema),
+    });
+    expect(products.data.length).toBe(5);
+
+    const nextNo = await apiRequest('/api/orders/next-number', {
+      query: { plant: 'Beta', productType: 'Tablet', orderDate: '2026-12-15' },
+      schema: NextOrderNumberDtoSchema,
+    });
+    expect(nextNo.data.nextOrderNo).toBe('RED-BT-2026-12-0001');
+
+    const orderDetail = await apiRequest('/api/orders/65c000000000000000000001', {
+      schema: SalesOrderDetailDtoSchema,
+    });
+    expect(orderDetail.data.orderNo).toBe('RDX-BD-2026-12-0001');
   });
 });

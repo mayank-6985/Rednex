@@ -96,6 +96,52 @@ describe('AppShell dynamic process sidebar', () => {
     });
   });
 
+  it('toggles desktop sidebar collapse/expand smoothly while preserving accessible navigation', async () => {
+    const user = userEvent.setup();
+    renderShell();
+
+    const toggleBtn = await screen.findByRole('button', { name: /collapse sidebar/i });
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+    const aside = toggleBtn.closest('aside');
+    expect(aside).toHaveClass('lg:w-64');
+    expect(aside).toHaveClass('lg:transition-[width]');
+
+    await user.click(toggleBtn);
+    const expandBtn = screen.getByRole('button', { name: /expand sidebar/i });
+    expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(aside).toHaveClass('lg:w-[76px]');
+
+    // All dynamic process links remain keyboard & screen-reader accessible when collapsed
+    const processNav = screen.getByRole('navigation', { name: /order process/i });
+    expect(within(processNav).getAllByRole('link')).toHaveLength(8);
+
+    await user.click(expandBtn);
+    expect(screen.getByRole('button', { name: /collapse sidebar/i })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(aside).toHaveClass('lg:w-64');
+  });
+
+  it('shows overdue count indicators on permitted process links for Admin and stage users only', async () => {
+    const { unmount } = renderShell();
+    const processNav = await screen.findByRole('navigation', { name: /order process/i });
+    await waitFor(() => {
+      expect(within(processNav).getByLabelText(/artwork.*overdue/i)).toBeInTheDocument();
+      expect(within(processNav).getByLabelText(/dispatch.*overdue/i)).toBeInTheDocument();
+    });
+    unmount();
+
+    // Designer has artwork:read -> sees Artwork overdue indicator, not Dispatch overdue indicator
+    resetMockState('65d000000000000000000004');
+    renderShell();
+    const designerNav = await screen.findByRole('navigation', { name: /order process/i });
+    await waitFor(() => {
+      expect(within(designerNav).getByLabelText(/artwork.*overdue/i)).toBeInTheDocument();
+    });
+    expect(within(designerNav).queryByLabelText(/dispatch.*overdue/i)).not.toBeInTheDocument();
+  });
+
   it('hides restricted process stages and admin links from Daily Reporter users', async () => {
     resetMockState('65d000000000000000000008'); // Daily Reporter QA
     renderShell();

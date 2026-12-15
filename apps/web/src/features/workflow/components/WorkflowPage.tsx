@@ -4,16 +4,23 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  Clock,
   GitBranch,
   GripVertical,
   Lock,
   ShieldAlert,
 } from 'lucide-react';
-import { type DragEvent, Fragment, memo, useCallback, useMemo, useState } from 'react';
+import { type DragEvent, Fragment, memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth, usePermission } from '@/features/auth/hooks/useAuth';
-import { useReorderStages, useStages, useToggleStageParallel } from '../hooks/useStages';
+import {
+  useReorderStages,
+  useStages,
+  useToggleStageParallel,
+  useUpdateStageTargetDays,
+} from '../hooks/useStages';
+import { Button } from '@/shared/components/ui/Button';
 import { Checkbox } from '@/shared/components/ui/Checkbox';
-import { Badge, Card, Skeleton } from '@/shared/components/ui/primitives';
+import { Badge, Card, Input, Skeleton } from '@/shared/components/ui/primitives';
 import { cn, mapErrorMessage, STAGE_COLOR_STYLES } from '@/shared/lib/utils';
 
 interface StageRowProps {
@@ -27,12 +34,14 @@ interface StageRowProps {
   parallelDisabledReason?: string;
   isDropTarget: boolean;
   isBusy: boolean;
+  savingTargetDaysId: string | null;
   onDragStart: (id: string) => void;
   onDragOver: (id: string) => void;
   onDrop: (sourceId: string, targetId: string) => void;
   onDragEnd: () => void;
   onMove: (stageId: string, delta: -1 | 1) => void;
   onToggleParallel: (stageId: string, nextChecked: boolean) => void;
+  onSaveTargetDays: (stageId: string, targetDays: number) => void;
 }
 
 const StageRow = memo(function StageRow({
@@ -45,16 +54,25 @@ const StageRow = memo(function StageRow({
   parallelDisabledReason,
   isDropTarget,
   isBusy,
+  savingTargetDaysId,
   onDragStart,
   onDragOver,
   onDrop,
   onDragEnd,
   onMove,
   onToggleParallel,
+  onSaveTargetDays,
 }: StageRowProps) {
   const isLocked = stage.isSequenceLocked || stage.isTerminal;
   const isDraggable = canManage && !isLocked && !isBusy;
   const tone = STAGE_COLOR_STYLES[stage.colorToken];
+  const [daysDraft, setDaysDraft] = useState(
+    stage.targetDays !== null ? String(stage.targetDays) : '1',
+  );
+
+  useEffect(() => {
+    setDaysDraft(stage.targetDays !== null ? String(stage.targetDays) : '1');
+  }, [stage.targetDays]);
 
   const handleDragStart = (event: DragEvent<HTMLDivElement>) => {
     if (!isDraggable) {
@@ -92,13 +110,14 @@ const StageRow = memo(function StageRow({
       onDrop={handleDrop}
       onDragEnd={onDragEnd}
       className={cn(
-        'flex flex-col gap-3 rounded-xl border bg-surface p-3.5 transition-all sm:flex-row sm:items-center sm:justify-between',
+        'flex flex-col gap-3 rounded-xl border bg-surface p-3.5 transition-all duration-200 ease-out sm:flex-row sm:items-center sm:justify-between',
         isDropTarget
-          ? 'border-primary-accent ring-2 ring-primary-border bg-primary-soft/50'
+          ? 'scale-[1.01] border-primary-accent ring-2 ring-primary-border bg-primary-soft/50 shadow-sm'
           : isLocked && stage.isParallel
             ? 'border-primary-border/80 bg-surface'
             : 'border-border-subtle',
-        isDraggable && 'cursor-grab active:cursor-grabbing hover:border-border-strong',
+        isDraggable &&
+          'cursor-grab active:cursor-grabbing hover:-translate-y-0.5 hover:border-border-strong hover:shadow-xs',
         isLocked && 'cursor-not-allowed',
       )}
     >
@@ -146,6 +165,42 @@ const StageRow = memo(function StageRow({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
+        {!stage.isTerminal && (
+          <div className="flex items-center gap-1.5">
+            {canManage ? (
+              <>
+                <Clock className="h-3.5 w-3.5 text-ink-subtle" aria-hidden="true" />
+                <Input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={daysDraft}
+                  onChange={(e) => setDaysDraft(e.target.value)}
+                  aria-label={`Completion days for ${stage.label}`}
+                  className="h-9 w-20 px-2.5 text-center font-mono text-xs font-tabular"
+                />
+                <span className="text-xs text-ink-subtle">days</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  aria-label={`Save days for ${stage.label}`}
+                  disabled={isBusy || savingTargetDaysId === stage.id}
+                  onClick={() => onSaveTargetDays(stage.id, Number(daysDraft))}
+                  className="min-h-[36px] px-2.5 text-xs"
+                >
+                  Save
+                </Button>
+              </>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-surface-subtle px-2.5 py-1 text-xs font-medium text-ink-muted ring-1 ring-border-subtle">
+                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                {stage.targetDays ?? 0} {stage.targetDays === 1 ? 'day' : 'days'} (read-only)
+              </span>
+            )}
+          </div>
+        )}
+
         <div className="flex items-center gap-2">
           <Checkbox
             id={`parallel-${stage.key}`}
@@ -172,18 +227,18 @@ const StageRow = memo(function StageRow({
           <button
             type="button"
             aria-label={`Move ${stage.label} up`}
-            disabled={!canManage || !canMoveUp || isBusy}
+            disabled={!canManage || !canMoveUp}
             onClick={() => onMove(stage.id, -1)}
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-muted hover:bg-surface-subtle hover:text-ink disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-muted transition-all duration-150 ease-out hover:border-border-strong hover:bg-surface-subtle hover:text-ink active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 disabled:active:scale-100 cursor-pointer"
           >
             <ArrowUp className="h-4 w-4" aria-hidden="true" />
           </button>
           <button
             type="button"
             aria-label={`Move ${stage.label} down`}
-            disabled={!canManage || !canMoveDown || isBusy}
+            disabled={!canManage || !canMoveDown}
             onClick={() => onMove(stage.id, 1)}
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-muted hover:bg-surface-subtle hover:text-ink disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-muted transition-all duration-150 ease-out hover:border-border-strong hover:bg-surface-subtle hover:text-ink active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 disabled:active:scale-100 cursor-pointer"
           >
             <ArrowDown className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -200,9 +255,11 @@ export function WorkflowPage() {
   const { stages, stepGroups, isLoading, isError, error } = useStages(canRead || canManage);
   const reorderMutation = useReorderStages();
   const parallelMutation = useToggleStageParallel();
+  const targetDaysMutation = useUpdateStageTargetDays();
 
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const [savingTargetDaysId, setSavingTargetDaysId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null,
   );
@@ -353,7 +410,7 @@ export function WorkflowPage() {
     );
   }
 
-  const isBusy = reorderMutation.isPending || parallelMutation.isPending;
+  const isSyncing = reorderMutation.isPending || parallelMutation.isPending;
 
   return (
     <div className="space-y-6">
@@ -366,11 +423,18 @@ export function WorkflowPage() {
             dependent stages and lock them in place.
           </p>
         </div>
-        {!canManage && (
-          <Badge className="self-start border-warning-border bg-warning-soft text-warning sm:self-auto">
-            View-only access
-          </Badge>
-        )}
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          {isSyncing && (
+            <Badge className="border-primary-border bg-primary-soft text-primary animate-[rdx-enter_150ms_ease-out]">
+              Syncing sequence&hellip;
+            </Badge>
+          )}
+          {!canManage && (
+            <Badge className="border-warning-border bg-warning-soft text-warning">
+              View-only access
+            </Badge>
+          )}
+        </div>
       </div>
 
       {/* Live Order Stepper Preview */}
@@ -424,7 +488,7 @@ export function WorkflowPage() {
         <div
           role={feedback.type === 'error' ? 'alert' : 'status'}
           className={cn(
-            'flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
+            'animate-[rdx-enter_200ms_ease-out] flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
             feedback.type === 'error'
               ? 'border-danger-border bg-danger-soft text-danger'
               : 'border-primary-border bg-primary-soft text-primary',
@@ -477,13 +541,41 @@ export function WorkflowPage() {
                   canToggleParallel={canToggleParallel}
                   parallelDisabledReason={disabledReason}
                   isDropTarget={dropTargetId === stage.id && draggedId !== stage.id}
-                  isBusy={isBusy}
+                  isBusy={parallelMutation.isPending}
+                  savingTargetDaysId={savingTargetDaysId}
                   onDragStart={handleDragStart}
                   onDragOver={handleDragOver}
                   onDrop={handleDrop}
                   onDragEnd={handleDragEnd}
                   onMove={handleMove}
                   onToggleParallel={handleToggleParallel}
+                  onSaveTargetDays={(id, days) => {
+                    if (!Number.isInteger(days) || days < 1 || days > 365) {
+                      setFeedback({
+                        type: 'error',
+                        text: 'Completion days must be a whole number between 1 and 365.',
+                      });
+                      return;
+                    }
+                    setFeedback(null);
+                    setSavingTargetDaysId(id);
+                    targetDaysMutation.mutate(
+                      { stageId: id, targetDays: days },
+                      {
+                        onSuccess: () => {
+                          setSavingTargetDaysId(null);
+                          setFeedback({
+                            type: 'success',
+                            text: `Updated completion days for ${stage.label} to ${days} ${days === 1 ? 'day' : 'days'}.`,
+                          });
+                        },
+                        onError: (err) => {
+                          setSavingTargetDaysId(null);
+                          setFeedback({ type: 'error', text: mapErrorMessage(err) });
+                        },
+                      },
+                    );
+                  }}
                 />
               );
             };

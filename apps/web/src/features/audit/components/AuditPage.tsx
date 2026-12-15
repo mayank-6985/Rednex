@@ -66,6 +66,8 @@ export function AuditPage() {
           <option value="user">Users</option>
           <option value="role">Roles</option>
           <option value="stage">Workflow Stages</option>
+          <option value="order">Order SLA</option>
+          <option value="product">Product Master</option>
         </Select>
       </div>
 
@@ -86,7 +88,7 @@ export function AuditPage() {
             <p className="mt-2 text-sm font-medium text-ink">No audit entries found</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="rdx-scroll overflow-x-auto">
             <table aria-label="Audit trail" className="w-full text-left text-sm">
               <thead className="border-b border-border-subtle bg-surface-subtle/70 text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
                 <tr>

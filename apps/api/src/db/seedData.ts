@@ -53,6 +53,13 @@ export interface SeedOrder {
   status: OrderStatus;
   qaStatus: QaStatus;
   orderDate: Date;
+  stageStartedAt: Date;
+  stageCompletionDays: number | null;
+}
+
+function utcDaysAgo(days: number): Date {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - days));
 }
 
 export const SEED_ROLES: readonly SeedRole[] = [
@@ -74,6 +81,7 @@ export const SEED_ROLES: readonly SeedRole[] = [
       PERMISSIONS.ORDERS_READ,
       PERMISSIONS.QA_READ,
       PERMISSIONS.QA_UPDATE,
+      PERMISSIONS.PRODUCT_MASTER_READ,
       PERMISSIONS.DAILY_REPORTS_READ,
       PERMISSIONS.DAILY_REPORTS_CREATE,
     ],
@@ -89,6 +97,7 @@ export const SEED_ROLES: readonly SeedRole[] = [
       PERMISSIONS.ORDERS_READ,
       PERMISSIONS.QC_READ,
       PERMISSIONS.QC_UPDATE,
+      PERMISSIONS.PRODUCT_MASTER_READ,
       PERMISSIONS.DAILY_REPORTS_READ,
       PERMISSIONS.DAILY_REPORTS_CREATE,
     ],
@@ -104,6 +113,7 @@ export const SEED_ROLES: readonly SeedRole[] = [
       PERMISSIONS.ORDERS_READ,
       PERMISSIONS.ARTWORK_READ,
       PERMISSIONS.ARTWORK_UPDATE,
+      PERMISSIONS.PRODUCT_MASTER_READ,
     ],
   },
   {
@@ -118,6 +128,7 @@ export const SEED_ROLES: readonly SeedRole[] = [
       PERMISSIONS.PIS_READ,
       PERMISSIONS.PM_SUPPLY_READ,
       PERMISSIONS.PM_SUPPLY_UPDATE,
+      PERMISSIONS.PRODUCT_MASTER_READ,
     ],
   },
   {
@@ -131,6 +142,7 @@ export const SEED_ROLES: readonly SeedRole[] = [
       PERMISSIONS.ORDERS_READ,
       PERMISSIONS.PRODUCTION_READ,
       PERMISSIONS.PRODUCTION_UPDATE,
+      PERMISSIONS.PRODUCT_MASTER_READ,
       PERMISSIONS.DAILY_REPORTS_READ,
       PERMISSIONS.DAILY_REPORTS_CREATE,
     ],
@@ -146,6 +158,7 @@ export const SEED_ROLES: readonly SeedRole[] = [
       PERMISSIONS.ORDERS_READ,
       PERMISSIONS.PACKING_READ,
       PERMISSIONS.PACKING_UPDATE,
+      PERMISSIONS.PRODUCT_MASTER_READ,
     ],
   },
   {
@@ -159,6 +172,7 @@ export const SEED_ROLES: readonly SeedRole[] = [
       PERMISSIONS.ORDERS_READ,
       PERMISSIONS.DISPATCH_READ,
       PERMISSIONS.DISPATCH_UPDATE,
+      PERMISSIONS.PRODUCT_MASTER_READ,
     ],
   },
   {
@@ -171,6 +185,7 @@ export const SEED_ROLES: readonly SeedRole[] = [
       PERMISSIONS.WORKFLOW_READ,
       PERMISSIONS.ORDERS_READ,
       PERMISSIONS.PM_SUPPLY_READ,
+      PERMISSIONS.PRODUCT_MASTER_READ,
     ],
   },
   {
@@ -364,6 +379,15 @@ export const SEED_USERS: readonly SeedUser[] = [
     mustChangePassword: false,
   },
   {
+    name: 'Neha Kulkarni',
+    email: 'neha.kulkarni@rednexpharma.com',
+    password: 'DesignPassword1!',
+    roleKey: SYSTEM_ROLE_KEYS.DESIGNER,
+    plantScope: 'All',
+    status: 'active',
+    mustChangePassword: false,
+  },
+  {
     name: 'Vikram Shah',
     email: 'vikram.shah@rednexpharma.com',
     password: 'PpmcPassword1!',
@@ -402,6 +426,8 @@ export const SEED_ORDERS: readonly SeedOrder[] = [
     status: 'ACTIVE',
     qaStatus: 'PENDING',
     orderDate: new Date('2026-12-01T00:00:00.000Z'),
+    stageStartedAt: utcDaysAgo(9),
+    stageCompletionDays: 7,
   },
   {
     orderNo: 'RDX-GT-2026-11-0014',
@@ -412,6 +438,8 @@ export const SEED_ORDERS: readonly SeedOrder[] = [
     status: 'ACTIVE',
     qaStatus: 'PENDING',
     orderDate: new Date('2026-11-28T00:00:00.000Z'),
+    stageStartedAt: utcDaysAgo(1),
+    stageCompletionDays: 3,
   },
   {
     orderNo: 'RDX-BT-2026-11-0012',
@@ -422,6 +450,8 @@ export const SEED_ORDERS: readonly SeedOrder[] = [
     status: 'ACTIVE',
     qaStatus: 'APPROVED',
     orderDate: new Date('2026-11-25T00:00:00.000Z'),
+    stageStartedAt: utcDaysAgo(2),
+    stageCompletionDays: 5,
   },
   {
     orderNo: 'RDX-GC-2026-11-0010',
@@ -432,6 +462,8 @@ export const SEED_ORDERS: readonly SeedOrder[] = [
     status: 'ACTIVE',
     qaStatus: 'PENDING',
     orderDate: new Date('2026-11-22T00:00:00.000Z'),
+    stageStartedAt: utcDaysAgo(16),
+    stageCompletionDays: 15,
   },
   {
     orderNo: 'RDX-GE-2026-11-0009',
@@ -442,6 +474,8 @@ export const SEED_ORDERS: readonly SeedOrder[] = [
     status: 'ACTIVE',
     qaStatus: 'NOT_APPLICABLE',
     orderDate: new Date('2026-11-20T00:00:00.000Z'),
+    stageStartedAt: utcDaysAgo(7),
+    stageCompletionDays: 7,
   },
   {
     orderNo: 'RDX-BT-2026-11-0008',
@@ -452,6 +486,8 @@ export const SEED_ORDERS: readonly SeedOrder[] = [
     status: 'ACTIVE',
     qaStatus: 'APPROVED',
     orderDate: new Date('2026-11-18T00:00:00.000Z'),
+    stageStartedAt: utcDaysAgo(3),
+    stageCompletionDays: 2,
   },
   {
     orderNo: 'RDX-GT-2026-11-0005',
@@ -462,6 +498,8 @@ export const SEED_ORDERS: readonly SeedOrder[] = [
     status: 'ACTIVE',
     qaStatus: 'APPROVED',
     orderDate: new Date('2026-11-14T00:00:00.000Z'),
+    stageStartedAt: utcDaysAgo(5),
+    stageCompletionDays: 2,
   },
   {
     orderNo: 'RDX-BT-2026-11-0003',
@@ -472,6 +510,8 @@ export const SEED_ORDERS: readonly SeedOrder[] = [
     status: 'DISPATCHED',
     qaStatus: 'APPROVED',
     orderDate: new Date('2026-11-10T00:00:00.000Z'),
+    stageStartedAt: utcDaysAgo(10),
+    stageCompletionDays: null,
   },
   {
     orderNo: 'RDX-GT-2026-11-0001',
@@ -482,6 +522,8 @@ export const SEED_ORDERS: readonly SeedOrder[] = [
     status: 'DISPATCHED',
     qaStatus: 'APPROVED',
     orderDate: new Date('2026-11-06T00:00:00.000Z'),
+    stageStartedAt: utcDaysAgo(15),
+    stageCompletionDays: null,
   },
   {
     orderNo: 'RDX-BT-2026-10-0019',
@@ -492,5 +534,76 @@ export const SEED_ORDERS: readonly SeedOrder[] = [
     status: 'CANCELLED',
     qaStatus: 'NOT_APPLICABLE',
     orderDate: new Date('2026-10-29T00:00:00.000Z'),
+    stageStartedAt: utcDaysAgo(20),
+    stageCompletionDays: null,
   },
 ];
+
+export const SEED_PACKINGS = [
+  {
+    idNo: 'RENX_2A_044',
+    packingType: 'Alu-Alu',
+    packSizeMm: '136 X 80',
+    printedFoilSizeMm: '175',
+    baseFoilSizeMm: '175',
+    printedFoilPerKg: '9.85',
+    baseFoilPerKg: '29.4',
+  },
+  {
+    idNo: 'HC BLISS REDN 022',
+    packingType: 'Alu-PVC',
+    packSizeMm: '81 X 80 MM',
+    printedFoilSizeMm: '120',
+    baseFoilSizeMm: '124',
+    printedFoilPerKg: '11.20',
+    baseFoilPerKg: '22.5',
+  },
+  {
+    idNo: 'HC TR REDN D11',
+    packingType: 'Alu-Alu',
+    packSizeMm: '120 X 70 MM',
+    printedFoilSizeMm: '155',
+    baseFoilSizeMm: '155',
+    printedFoilPerKg: '10.10',
+    baseFoilPerKg: '26.8',
+  },
+  {
+    idNo: 'RENX_BL_018',
+    packingType: 'Blister',
+    packSizeMm: '95 X 65 MM',
+    printedFoilSizeMm: '130',
+    baseFoilSizeMm: '134',
+    printedFoilPerKg: '12.40',
+    baseFoilPerKg: '18.9',
+  },
+] as const;
+
+export const SEED_TABLET_SHAPES = [
+  { idNo: 'SHAPE_001', shape: 'Round Biconvex', size: '8.0 MM' },
+  { idNo: 'SHAPE_002', shape: 'Oblong Caplet', size: '16.5 X 7.2 MM' },
+  { idNo: 'SHAPE_003', shape: 'Oval Coated', size: '12.0 X 6.5 MM' },
+  { idNo: 'SHAPE_004', shape: 'Round Flat Bevelled', size: '10.5 MM' },
+] as const;
+
+export const SEED_MANUFACTURERS = [
+  {
+    name: 'WELLONA (GUJ/DRUGS/G/28A/7512-A) (G/28A/7512-A)',
+    licenceNo: 'GUJ/DRUGS/G/28A/7512-A',
+    neutralCode: 'G/28A/7512-A',
+  },
+  {
+    name: 'WELLONA (GUJ/DRUGS/G/25A/6144-A) (G/25A/6144-A)',
+    licenceNo: 'GUJ/DRUGS/G/25A/6144-A',
+    neutralCode: 'G/25A/6144-A',
+  },
+  {
+    name: 'REDNEX (GUJ/DRUGS/G/25/2688) (G/25/2688)',
+    licenceNo: 'GUJ/DRUGS/G/25/2688',
+    neutralCode: 'G/25/2688',
+  },
+  {
+    name: 'REDNEX (GUJ/DRUGS/G/28/1888) (G/28/1888)',
+    licenceNo: 'GUJ/DRUGS/G/28/1888',
+    neutralCode: 'G/28/1888',
+  },
+] as const;

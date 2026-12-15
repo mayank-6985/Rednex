@@ -4,15 +4,15 @@ import * as React from 'react';
 import { cn } from '@/shared/lib/utils';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:pointer-events-none disabled:opacity-50 cursor-pointer',
+  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl text-sm font-semibold transition-all duration-150 ease-out active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 disabled:active:scale-100 select-none focus-visible:outline-2 focus-visible:outline-offset-2 cursor-pointer',
   {
     variants: {
       variant: {
-        primary: 'bg-primary text-white hover:bg-primary-hover shadow-xs',
+        primary: 'bg-primary text-white hover:bg-primary-hover hover:shadow-sm shadow-xs',
         secondary:
-          'bg-surface text-ink border border-border-subtle hover:bg-surface-subtle shadow-2xs',
+          'bg-surface text-ink border border-border-subtle hover:border-border-strong hover:bg-surface-subtle shadow-2xs',
         ghost: 'text-ink-muted hover:bg-surface-subtle hover:text-ink',
-        danger: 'bg-danger text-white hover:bg-danger-hover shadow-xs',
+        danger: 'bg-danger text-white hover:bg-danger-hover hover:shadow-sm shadow-xs',
         dangerOutline: 'bg-surface text-danger border border-danger-border hover:bg-danger-soft',
       },
       size: {

@@ -3,6 +3,7 @@ import {
   StageDefinitionDtoSchema,
   type ToggleStageParallelInput,
   type ReorderStagesInput,
+  type UpdateStageTargetDaysInput,
 } from '@rednex/contracts';
 import { z } from 'zod';
 import { apiRequest } from '@/shared/api/apiClient';
@@ -31,6 +32,18 @@ export async function toggleStageParallel(
   payload: ToggleStageParallelInput,
 ): Promise<StageDefinitionDto[]> {
   const res = await apiRequest(`/api/stages/${stageId}/parallel`, {
+    method: 'PATCH',
+    body: payload,
+    schema: StagesListSchema,
+  });
+  return res.data;
+}
+
+export async function updateStageTargetDays(
+  stageId: string,
+  payload: UpdateStageTargetDaysInput,
+): Promise<StageDefinitionDto[]> {
+  const res = await apiRequest(`/api/stages/${stageId}/target-days`, {
     method: 'PATCH',
     body: payload,
     schema: StagesListSchema,

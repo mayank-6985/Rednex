@@ -39,7 +39,7 @@ const CreateRolePermissionsField = memo(function CreateRolePermissionsField({
   const permSet = useMemo(() => new Set(watchedPerms), [watchedPerms]);
 
   return (
-    <div className="max-h-56 space-y-3 overflow-y-auto rounded-xl border border-border-subtle p-3">
+    <div className="rdx-scroll max-h-56 space-y-3 overflow-y-auto rounded-xl border border-border-subtle p-3">
       {catalog.map((group) => (
         <div key={group.groupKey} className="space-y-1.5">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
@@ -203,7 +203,7 @@ export function RolesMatrixPanel() {
         <div
           role={feedback.type === 'error' ? 'alert' : 'status'}
           className={cn(
-            'flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
+            'animate-[rdx-enter_200ms_ease-out] flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
             feedback.type === 'error'
               ? 'border-danger-border bg-danger-soft text-danger'
               : 'border-primary-border bg-primary-soft text-primary',
@@ -224,7 +224,7 @@ export function RolesMatrixPanel() {
                 type="button"
                 onClick={() => selectRole(role)}
                 className={cn(
-                  'flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition-colors cursor-pointer',
+                  'flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition-all duration-150 ease-out active:scale-[0.985] cursor-pointer',
                   selected
                     ? 'bg-primary-soft text-primary ring-1 ring-inset ring-primary-border'
                     : 'hover:bg-surface-subtle text-ink',

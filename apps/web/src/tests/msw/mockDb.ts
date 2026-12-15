@@ -1,12 +1,22 @@
 import {
   type AuditLogDto,
   type AuthUserDto,
+  type ManufacturerMasterDto,
+  type OrderBrandSnapshot,
+  type OrderCommentDto,
+  type OrderHistoryEntryDto,
   type OrderStatus,
   PERMISSIONS,
+  type PackingMasterDto,
   type Plant,
+  type ProductBrandDto,
+  type ProductType,
   type QaStatus,
   type RoleDto,
+  type ShelfLifeMonths,
   type StageDefinitionDto,
+  type StageStatusValue,
+  type TabletShapeMasterDto,
   type UserDto,
   resolveEffectivePermissions,
 } from '@rednex/contracts';
@@ -17,10 +27,40 @@ export interface MockOrderRecord {
   party: string;
   brand: string;
   plant: Plant;
+  productType?: ProductType;
+  productId?: string | null;
+  brandSnapshot?: OrderBrandSnapshot | null;
+  qtyBox?: number | null;
+  qtyStrip?: number | null;
+  qtyNos?: number | null;
+  printedFoilKg?: number | null;
+  baseFoilKg?: number | null;
+  shelfLifeMonths?: ShelfLifeMonths | null;
+  mfgCode?: string | null;
+  mrp?: string | null;
+  rate?: number | null;
+  amount?: number | null;
+  remarks?: string | null;
+  cancelReason?: string | null;
   stageKey: string;
   status: OrderStatus;
   qaStatus: QaStatus;
   orderDate: string;
+  stageStartedAt: string;
+  stageCompletionDays: number | null;
+  stageStatuses?: Record<string, StageStatusValue>;
+  stageData?: Record<string, Record<string, unknown>>;
+  history?: OrderHistoryEntryDto[];
+  comments?: OrderCommentDto[];
+  version?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+function utcDaysAgoIso(days: number): string {
+  const now = new Date();
+  const utc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - days);
+  return new Date(utc).toISOString();
 }
 
 export interface MockUserRecord extends Omit<UserDto, 'roleKey' | 'roleName'> {
@@ -52,6 +92,7 @@ const SEED_ROLES: RoleDto[] = [
       PERMISSIONS.ORDERS_READ,
       PERMISSIONS.QA_READ,
       PERMISSIONS.QA_UPDATE,
+      PERMISSIONS.PRODUCT_MASTER_READ,
       PERMISSIONS.DAILY_REPORTS_READ,
       PERMISSIONS.DAILY_REPORTS_CREATE,
     ],
@@ -70,6 +111,7 @@ const SEED_ROLES: RoleDto[] = [
       PERMISSIONS.ORDERS_READ,
       PERMISSIONS.QC_READ,
       PERMISSIONS.QC_UPDATE,
+      PERMISSIONS.PRODUCT_MASTER_READ,
       PERMISSIONS.DAILY_REPORTS_READ,
       PERMISSIONS.DAILY_REPORTS_CREATE,
     ],
@@ -88,6 +130,7 @@ const SEED_ROLES: RoleDto[] = [
       PERMISSIONS.ORDERS_READ,
       PERMISSIONS.ARTWORK_READ,
       PERMISSIONS.ARTWORK_UPDATE,
+      PERMISSIONS.PRODUCT_MASTER_READ,
     ],
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -105,6 +148,7 @@ const SEED_ROLES: RoleDto[] = [
       PERMISSIONS.PIS_READ,
       PERMISSIONS.PM_SUPPLY_READ,
       PERMISSIONS.PM_SUPPLY_UPDATE,
+      PERMISSIONS.PRODUCT_MASTER_READ,
     ],
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -121,6 +165,7 @@ const SEED_ROLES: RoleDto[] = [
       PERMISSIONS.ORDERS_READ,
       PERMISSIONS.PRODUCTION_READ,
       PERMISSIONS.PRODUCTION_UPDATE,
+      PERMISSIONS.PRODUCT_MASTER_READ,
       PERMISSIONS.DAILY_REPORTS_READ,
       PERMISSIONS.DAILY_REPORTS_CREATE,
     ],
@@ -139,6 +184,7 @@ const SEED_ROLES: RoleDto[] = [
       PERMISSIONS.ORDERS_READ,
       PERMISSIONS.PACKING_READ,
       PERMISSIONS.PACKING_UPDATE,
+      PERMISSIONS.PRODUCT_MASTER_READ,
     ],
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -155,6 +201,7 @@ const SEED_ROLES: RoleDto[] = [
       PERMISSIONS.ORDERS_READ,
       PERMISSIONS.DISPATCH_READ,
       PERMISSIONS.DISPATCH_UPDATE,
+      PERMISSIONS.PRODUCT_MASTER_READ,
     ],
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -170,6 +217,7 @@ const SEED_ROLES: RoleDto[] = [
       PERMISSIONS.WORKFLOW_READ,
       PERMISSIONS.ORDERS_READ,
       PERMISSIONS.PM_SUPPLY_READ,
+      PERMISSIONS.PRODUCT_MASTER_READ,
     ],
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -475,10 +523,44 @@ const SEED_ORDERS: MockOrderRecord[] = [
     party: 'Afrinext Overseas Pvt Ltd',
     brand: 'Afrimox 250mg Dry Syrup (Amoxicillin)',
     plant: 'Beta',
+    productType: 'Dry Syrup',
+    qtyNos: 20000,
+    shelfLifeMonths: 36,
+    rate: 17,
+    amount: 340000,
     stageKey: 'artwork',
     status: 'ACTIVE',
     qaStatus: 'PENDING',
     orderDate: '2026-12-01',
+    stageStartedAt: utcDaysAgoIso(9),
+    stageCompletionDays: 7, // Overdue by 2 days
+    stageStatuses: {
+      pis: 'completed',
+      artwork: 'in_progress',
+      qa: 'in_progress',
+      pm_supply: 'upcoming',
+      production: 'upcoming',
+      qc: 'upcoming',
+      packing: 'upcoming',
+      dispatch: 'upcoming',
+    },
+    stageData: {
+      pis: { documentsRequired: ['Packing Spec', 'Artwork Proof'] },
+      artwork: { monoBoxCode: 'ART-AFR-001' },
+    },
+    history: [
+      {
+        id: '65h000000000000000000001',
+        action: 'order_created',
+        summary: 'Created sales order RDX-BD-2026-12-0001',
+        actorName: 'Arvind Deshmukh',
+        actorEmail: 'admin@rednexpharma.com',
+        stageKey: 'pis',
+        timestamp: '2026-12-01T08:50:00.000Z',
+      },
+    ],
+    comments: [],
+    version: 0,
   },
   {
     id: '65c000000000000000000002',
@@ -486,10 +568,46 @@ const SEED_ORDERS: MockOrderRecord[] = [
     party: 'Wellona Pharma',
     brand: 'Wellmet-500 (Metformin 500mg BP)',
     plant: 'General',
+    productType: 'Tablet',
+    qtyBox: 3000,
+    qtyStrip: 30000,
+    qtyNos: 300000,
+    shelfLifeMonths: 36,
+    rate: 12.5,
+    amount: 3750000,
     stageKey: 'qc',
     status: 'ACTIVE',
     qaStatus: 'PENDING',
     orderDate: '2026-11-28',
+    stageStartedAt: utcDaysAgoIso(1),
+    stageCompletionDays: 3, // Due in 2 days (normal amber warning)
+    stageStatuses: {
+      pis: 'completed',
+      artwork: 'completed',
+      qa: 'in_progress',
+      pm_supply: 'completed',
+      production: 'completed',
+      qc: 'in_progress',
+      packing: 'upcoming',
+      dispatch: 'upcoming',
+    },
+    stageData: {
+      artwork: { monoBoxCode: 'ART-WM-99' },
+      qc: { receiveDate: '2026-12-12' },
+    },
+    history: [
+      {
+        id: '65h000000000000000000002',
+        action: 'order_created',
+        summary: 'Created sales order RDX-GT-2026-11-0014',
+        actorName: 'Arvind Deshmukh',
+        actorEmail: 'admin@rednexpharma.com',
+        stageKey: 'pis',
+        timestamp: '2026-11-28T08:00:00.000Z',
+      },
+    ],
+    comments: [],
+    version: 0,
   },
   {
     id: '65c000000000000000000003',
@@ -501,6 +619,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'ACTIVE',
     qaStatus: 'APPROVED',
     orderDate: '2026-11-25',
+    stageStartedAt: utcDaysAgoIso(2),
+    stageCompletionDays: 5, // Due in 3 days (on_track)
   },
   {
     id: '65c000000000000000000004',
@@ -512,6 +632,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'ACTIVE',
     qaStatus: 'PENDING',
     orderDate: '2026-11-22',
+    stageStartedAt: utcDaysAgoIso(16),
+    stageCompletionDays: 15, // Overdue by 1 day
   },
   {
     id: '65c000000000000000000005',
@@ -523,6 +645,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'ACTIVE',
     qaStatus: 'NOT_APPLICABLE',
     orderDate: '2026-11-20',
+    stageStartedAt: utcDaysAgoIso(7),
+    stageCompletionDays: 7, // Due today (normal amber warning)
   },
   {
     id: '65c000000000000000000006',
@@ -534,6 +658,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'ACTIVE',
     qaStatus: 'APPROVED',
     orderDate: '2026-11-18',
+    stageStartedAt: utcDaysAgoIso(1),
+    stageCompletionDays: 2, // Due in 1 day (warning)
   },
   {
     id: '65c000000000000000000007',
@@ -545,6 +671,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'ACTIVE',
     qaStatus: 'APPROVED',
     orderDate: '2026-11-14',
+    stageStartedAt: utcDaysAgoIso(5),
+    stageCompletionDays: 2, // Overdue by 3 days
   },
   {
     id: '65c000000000000000000008',
@@ -556,6 +684,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'DISPATCHED',
     qaStatus: 'APPROVED',
     orderDate: '2026-11-10',
+    stageStartedAt: utcDaysAgoIso(12),
+    stageCompletionDays: null,
   },
   {
     id: '65c000000000000000000009',
@@ -567,6 +697,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'DISPATCHED',
     qaStatus: 'APPROVED',
     orderDate: '2026-11-06',
+    stageStartedAt: utcDaysAgoIso(15),
+    stageCompletionDays: null,
   },
   {
     id: '65c000000000000000000010',
@@ -578,6 +710,355 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'CANCELLED',
     qaStatus: 'NOT_APPLICABLE',
     orderDate: '2026-10-29',
+    stageStartedAt: utcDaysAgoIso(20),
+    stageCompletionDays: null,
+  },
+];
+
+const SEED_PACKINGS: PackingMasterDto[] = [
+  {
+    id: '65b000000000000000000001',
+    idNo: 'RENX_2A_044',
+    packingType: 'Alu-Alu',
+    packSizeMm: '136 X 80',
+    printedFoilSizeMm: '175',
+    baseFoilSizeMm: '175',
+    printedFoilPerKg: '9.85',
+    baseFoilPerKg: '29.4',
+  },
+  {
+    id: '65b000000000000000000002',
+    idNo: 'HC BLISS REDN 022',
+    packingType: 'Alu-PVC',
+    packSizeMm: '81 X 80 MM',
+    printedFoilSizeMm: '120',
+    baseFoilSizeMm: '124',
+    printedFoilPerKg: '11.20',
+    baseFoilPerKg: '22.5',
+  },
+  {
+    id: '65b000000000000000000003',
+    idNo: 'HC TR REDN D11',
+    packingType: 'Alu-Alu',
+    packSizeMm: '120 X 70 MM',
+    printedFoilSizeMm: '155',
+    baseFoilSizeMm: '155',
+    printedFoilPerKg: '10.10',
+    baseFoilPerKg: '26.8',
+  },
+  {
+    id: '65b000000000000000000004',
+    idNo: 'RENX_BL_018',
+    packingType: 'Blister',
+    packSizeMm: '95 X 65 MM',
+    printedFoilSizeMm: '130',
+    baseFoilSizeMm: '134',
+    printedFoilPerKg: '12.40',
+    baseFoilPerKg: '18.9',
+  },
+];
+
+const SEED_TABLET_SHAPES: TabletShapeMasterDto[] = [
+  {
+    id: '65b100000000000000000001',
+    idNo: 'SHAPE_001',
+    shape: 'Round Biconvex',
+    size: '8.0 MM',
+  },
+  {
+    id: '65b100000000000000000002',
+    idNo: 'SHAPE_002',
+    shape: 'Oblong Caplet',
+    size: '16.5 X 7.2 MM',
+  },
+  {
+    id: '65b100000000000000000003',
+    idNo: 'SHAPE_003',
+    shape: 'Oval Coated',
+    size: '12.0 X 6.5 MM',
+  },
+  {
+    id: '65b100000000000000000004',
+    idNo: 'SHAPE_004',
+    shape: 'Round Flat Bevelled',
+    size: '10.5 MM',
+  },
+];
+
+const SEED_MANUFACTURERS: ManufacturerMasterDto[] = [
+  {
+    id: '65b200000000000000000001',
+    name: 'WELLONA (GUJ/DRUGS/G/28A/7512-A) (G/28A/7512-A)',
+    licenceNo: 'GUJ/DRUGS/G/28A/7512-A',
+    neutralCode: 'G/28A/7512-A',
+  },
+  {
+    id: '65b200000000000000000002',
+    name: 'WELLONA (GUJ/DRUGS/G/25A/6144-A) (G/25A/6144-A)',
+    licenceNo: 'GUJ/DRUGS/G/25A/6144-A',
+    neutralCode: 'G/25A/6144-A',
+  },
+  {
+    id: '65b200000000000000000003',
+    name: 'REDNEX (GUJ/DRUGS/G/25/2688) (G/25/2688)',
+    licenceNo: 'GUJ/DRUGS/G/25/2688',
+    neutralCode: 'G/25/2688',
+  },
+  {
+    id: '65b200000000000000000004',
+    name: 'REDNEX (GUJ/DRUGS/G/28/1888) (G/28/1888)',
+    licenceNo: 'GUJ/DRUGS/G/28/1888',
+    neutralCode: 'G/28/1888',
+  },
+];
+
+const SEED_PRODUCTS: ProductBrandDto[] = [
+  {
+    id: '65b300000000000000000001',
+    plant: 'Beta',
+    productType: 'Dry Syrup',
+    isBrandNameAvailable: true,
+    brandName: 'AFRIMOX 250MG DRY SYRUP',
+    genericName: 'Amoxicillin Oral Suspension 250mg',
+    packageStyle: '100ML',
+    packingMaster: null,
+    tabletShapeMaster: null,
+    capsuleSize: null,
+    capsuleColor: null,
+    capsuleRemark: null,
+    bottleSpec: {
+      sizeOfBottle: '100ML',
+      typeOfBottle: 'HDPE',
+      colorOfBottle: 'CLEAR',
+      bottleRemark: 'Graduated 100ml neck',
+    },
+    drySyrupCapSpec: {
+      typeOfCap: 'Plastic',
+      plainOrPrinted: 'Plain',
+      diameterOfCap: '28',
+    },
+    sealingCapSpec: null,
+    measuringCapSpec: null,
+    lotionCapSpec: null,
+    labelSpec: {
+      lengthMm: '110',
+      heightMm: '50',
+      wfi: false,
+    },
+    externalSpec: null,
+    manufacturer: SEED_MANUFACTURERS[3]!,
+    hasLicenceNo: false,
+    hasNeutralCode: true,
+    market: 'Export',
+    mrp: null,
+    shelfLifeMonths: 36,
+    packagingOptions: {
+      monoBox: true,
+      hasMotherBox: true,
+      motherBoxNos: 50,
+      hasShrink: false,
+      insert: true,
+      hasColor: false,
+      hasFlavour: true,
+      flavourName: 'Mixed Fruit',
+      hasBatchNo: true,
+      batches: [{ batchNo: 'AFR2601', mfgDate: '12/2026', expDate: '11/2029' }],
+    },
+    status: 'active',
+    version: 0,
+    createdAt: '2026-12-01T09:00:00.000Z',
+    updatedAt: '2026-12-01T09:00:00.000Z',
+  },
+  {
+    id: '65b300000000000000000002',
+    plant: 'General',
+    productType: 'Tablet',
+    isBrandNameAvailable: true,
+    brandName: 'WELLMET-500',
+    genericName: 'Metformin Hydrochloride Tablets BP 500mg',
+    packageStyle: '10 X 10 Blister',
+    packingMaster: SEED_PACKINGS[1]!,
+    tabletShapeMaster: SEED_TABLET_SHAPES[0]!,
+    capsuleSize: null,
+    capsuleColor: null,
+    capsuleRemark: null,
+    bottleSpec: null,
+    drySyrupCapSpec: null,
+    sealingCapSpec: null,
+    measuringCapSpec: null,
+    lotionCapSpec: null,
+    labelSpec: null,
+    externalSpec: null,
+    manufacturer: SEED_MANUFACTURERS[0]!,
+    hasLicenceNo: true,
+    hasNeutralCode: false,
+    market: 'Export',
+    mrp: null,
+    shelfLifeMonths: 36,
+    packagingOptions: {
+      monoBox: true,
+      hasMotherBox: true,
+      motherBoxNos: 100,
+      hasShrink: true,
+      shrinkNos: 10,
+      insert: true,
+      hasColor: true,
+      colorName: 'Film Coated White',
+      hasFlavour: false,
+      hasBatchNo: false,
+      batches: [],
+    },
+    status: 'active',
+    version: 0,
+    createdAt: '2026-12-02T09:00:00.000Z',
+    updatedAt: '2026-12-02T09:00:00.000Z',
+  },
+  {
+    id: '65b300000000000000000003',
+    plant: 'General',
+    productType: 'Capsule',
+    isBrandNameAvailable: true,
+    brandName: 'PANOMILL-D',
+    genericName: 'Pantoprazole 40mg + Domperidone 30mg SR',
+    packageStyle: '10 X 10 Alu-Alu',
+    packingMaster: SEED_PACKINGS[0]!,
+    tabletShapeMaster: null,
+    capsuleSize: 'Size 2',
+    capsuleColor: 'Blue / White',
+    capsuleRemark: 'Enteric coated pellets',
+    bottleSpec: null,
+    drySyrupCapSpec: null,
+    sealingCapSpec: null,
+    measuringCapSpec: null,
+    lotionCapSpec: null,
+    labelSpec: null,
+    externalSpec: null,
+    manufacturer: SEED_MANUFACTURERS[2]!,
+    hasLicenceNo: true,
+    hasNeutralCode: true,
+    market: 'Domestic',
+    mrp: '145.00',
+    shelfLifeMonths: 24,
+    packagingOptions: {
+      monoBox: true,
+      monoBoxQty: 100,
+      hasMotherBox: false,
+      hasShrink: true,
+      shrinkNos: 10,
+      insert: false,
+      hasColor: false,
+      hasFlavour: false,
+      hasBatchNo: false,
+      batches: [],
+    },
+    status: 'active',
+    version: 0,
+    createdAt: '2026-12-03T09:00:00.000Z',
+    updatedAt: '2026-12-03T09:00:00.000Z',
+  },
+  {
+    id: '65b300000000000000000004',
+    plant: 'General',
+    productType: 'Liquid',
+    isBrandNameAvailable: true,
+    brandName: 'WELLODIN SOLUTION 10%',
+    genericName: 'Povidone Iodine Solution 10% w/v BP',
+    packageStyle: '200ML PET Bottle',
+    packingMaster: null,
+    tabletShapeMaster: null,
+    capsuleSize: null,
+    capsuleColor: null,
+    capsuleRemark: null,
+    bottleSpec: {
+      sizeOfBottle: '200ML',
+      typeOfBottle: 'PET',
+      colorOfBottle: 'AMBER',
+    },
+    drySyrupCapSpec: null,
+    sealingCapSpec: {
+      typeOfCap: 'Plastic',
+      remark: 'Tamper evident screw cap',
+    },
+    measuringCapSpec: {
+      measuringCapColor: 'Transparent',
+      diameterOfMeasuringCap: '25',
+      remark: '15ml markings',
+    },
+    lotionCapSpec: null,
+    labelSpec: {
+      lengthMm: '125',
+      heightMm: '65',
+    },
+    externalSpec: null,
+    manufacturer: SEED_MANUFACTURERS[0]!,
+    hasLicenceNo: true,
+    hasNeutralCode: false,
+    market: 'Export',
+    mrp: null,
+    shelfLifeMonths: 36,
+    packagingOptions: {
+      monoBox: false,
+      hasMotherBox: true,
+      motherBoxNos: 24,
+      hasShrink: false,
+      insert: false,
+      hasColor: true,
+      colorName: 'Dark Brown Liquid',
+      hasFlavour: false,
+      hasBatchNo: false,
+      batches: [],
+    },
+    status: 'active',
+    version: 0,
+    createdAt: '2026-12-04T09:00:00.000Z',
+    updatedAt: '2026-12-04T09:00:00.000Z',
+  },
+  {
+    id: '65b300000000000000000005',
+    plant: 'General',
+    productType: 'External',
+    isBrandNameAvailable: false,
+    brandName: null,
+    genericName: 'Diclofenac Diethylamine Gel 1.16% w/w',
+    packageStyle: '30G Lamitube',
+    packingMaster: null,
+    tabletShapeMaster: null,
+    capsuleSize: null,
+    capsuleColor: null,
+    capsuleRemark: null,
+    bottleSpec: null,
+    drySyrupCapSpec: null,
+    sealingCapSpec: null,
+    measuringCapSpec: null,
+    lotionCapSpec: null,
+    labelSpec: null,
+    externalSpec: {
+      externalProperty: 'Gel',
+      containerType: 'Lamitube',
+    },
+    manufacturer: SEED_MANUFACTURERS[1]!,
+    hasLicenceNo: true,
+    hasNeutralCode: true,
+    market: 'Domestic',
+    mrp: '95.00',
+    shelfLifeMonths: 24,
+    packagingOptions: {
+      monoBox: true,
+      hasMotherBox: true,
+      motherBoxNos: 120,
+      hasShrink: true,
+      shrinkNos: 12,
+      insert: true,
+      hasColor: true,
+      colorName: 'Translucent White',
+      hasFlavour: false,
+      hasBatchNo: false,
+      batches: [],
+    },
+    status: 'active',
+    version: 0,
+    createdAt: '2026-12-05T09:00:00.000Z',
+    updatedAt: '2026-12-05T09:00:00.000Z',
   },
 ];
 
@@ -602,6 +1083,10 @@ export const mockState = {
   stages: structuredClone(SEED_STAGES),
   users: structuredClone(SEED_USERS),
   orders: structuredClone(SEED_ORDERS),
+  packings: structuredClone(SEED_PACKINGS),
+  tabletShapes: structuredClone(SEED_TABLET_SHAPES),
+  manufacturers: structuredClone(SEED_MANUFACTURERS),
+  products: structuredClone(SEED_PRODUCTS),
   auditLogs: structuredClone(SEED_AUDIT),
   activeUserId: SEED_USERS[0]!.id as string | null,
   csrfToken: 'mock-csrf-token',
@@ -612,6 +1097,10 @@ export function resetMockState(activeUserId: string | null = SEED_USERS[0]!.id):
   mockState.stages = structuredClone(SEED_STAGES);
   mockState.users = structuredClone(SEED_USERS);
   mockState.orders = structuredClone(SEED_ORDERS);
+  mockState.packings = structuredClone(SEED_PACKINGS);
+  mockState.tabletShapes = structuredClone(SEED_TABLET_SHAPES);
+  mockState.manufacturers = structuredClone(SEED_MANUFACTURERS);
+  mockState.products = structuredClone(SEED_PRODUCTS);
   mockState.auditLogs = structuredClone(SEED_AUDIT);
   mockState.activeUserId = activeUserId;
   mockState.csrfToken = 'mock-csrf-token';

@@ -1,5 +1,14 @@
+import { ObjectIdStringSchema } from '@rednex/contracts';
 import { type ZodTypeAny, type z } from 'zod';
 import { AppError } from './errors';
+
+export function parseObjectIdParam(rawId: string, message = 'Invalid identifier.'): string {
+  const parsed = ObjectIdStringSchema.safeParse(rawId);
+  if (!parsed.success) {
+    throw new AppError({ status: 400, code: 'VALIDATION_ERROR', message });
+  }
+  return parsed.data;
+}
 
 export async function parseJsonBody<TSchema extends ZodTypeAny>(
   request: Request,
