@@ -13,6 +13,7 @@ const EnvSchema = z.object({
     .enum(['true', 'false'])
     .optional()
     .transform((v) => v === 'true'),
+  COOKIE_SAME_SITE: z.enum(['lax', 'none']).default('lax'),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
 });
 
@@ -22,6 +23,7 @@ export interface AppEnv {
   sessionSecret: string;
   allowedWebOrigins: string[];
   cookieSecure: boolean;
+  cookieSameSite: 'lax' | 'none';
   nodeEnv: 'development' | 'test' | 'production';
 }
 
@@ -30,14 +32,20 @@ export function parseEnv(raw: Record<string, string | undefined>): AppEnv {
   const origins = parsed.ALLOWED_WEB_ORIGINS.split(',')
     .map((item) => item.trim())
     .filter(Boolean);
+  const cookieSecure =
+    raw.COOKIE_SECURE !== undefined ? parsed.COOKIE_SECURE : parsed.NODE_ENV === 'production';
+
+  if (parsed.COOKIE_SAME_SITE === 'none' && !cookieSecure) {
+    throw new Error('COOKIE_SAME_SITE=none requires COOKIE_SECURE=true.');
+  }
 
   return {
     mongodbUri: parsed.MONGODB_URI,
     mongodbDbName: parsed.MONGODB_DB_NAME,
     sessionSecret: parsed.SESSION_SECRET,
     allowedWebOrigins: origins,
-    cookieSecure:
-      raw.COOKIE_SECURE !== undefined ? parsed.COOKIE_SECURE : parsed.NODE_ENV === 'production',
+    cookieSecure,
+    cookieSameSite: parsed.COOKIE_SAME_SITE,
     nodeEnv: parsed.NODE_ENV,
   };
 }

@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: rednex-api
+    runtime: node
+    plan: free
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @rednex/contracts build && pnpm --filter @rednex/api build
+    startCommand: pnpm --filter @rednex/api exec next start -H 0.0.0.0 -p $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # MongoDB Atlas replica-set URI (transactions require a replica set)
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB_NAME
+        value: rednex
+      - key: SESSION_SECRET
+        generateValue: true
+      # Exact frontend origin (no trailing slash), e.g. https://rednex-web.onrender.com
+      - key: ALLOWED_WEB_ORIGINS
+        sync: false
+      - key: COOKIE_SECURE
+        value: 'true'
+      # Use "none" for separate *.onrender.com subdomains; switch to "lax" once using custom subdomains of one domain
+      - key: COOKIE_SAME_SITE
+        value: none
+
+  - type: web
+    name: rednex-web
+    runtime: static
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @rednex/contracts build && pnpm --filter @rednex/web build
+    staticPublishPath: apps/web/dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      # Exact API origin (no trailing slash), e.g. https://rednex-api.onrender.com
+      - key: VITE_API_BASE_URL
+        sync: false

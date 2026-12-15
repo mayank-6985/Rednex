@@ -36,6 +36,25 @@ describe('API security, crypto, env, and permission cache unit tests', () => {
     });
     expect(valid.allowedWebOrigins).toEqual(['http://127.0.0.1:5173', 'http://localhost:5173']);
     expect(valid.cookieSecure).toBe(false);
+    expect(valid.cookieSameSite).toBe('lax');
+
+    const crossSite = parseEnv({
+      MONGODB_URI: 'mongodb://127.0.0.1:27017/?replicaSet=rs0',
+      SESSION_SECRET: 'a-very-long-32-character-plus-secret-key',
+      COOKIE_SECURE: 'true',
+      COOKIE_SAME_SITE: 'none',
+      NODE_ENV: 'production',
+    });
+    expect(crossSite.cookieSameSite).toBe('none');
+
+    expect(() =>
+      parseEnv({
+        MONGODB_URI: 'mongodb://127.0.0.1:27017/?replicaSet=rs0',
+        SESSION_SECRET: 'a-very-long-32-character-plus-secret-key',
+        COOKIE_SECURE: 'false',
+        COOKIE_SAME_SITE: 'none',
+      }),
+    ).toThrow(/COOKIE_SECURE=true/);
 
     expect(() =>
       parseEnv({
@@ -137,7 +156,9 @@ describe('API security, crypto, env, and permission cache unit tests', () => {
     expect(parseCookieHeader('other=1; rdx_session=abc%20123', 'rdx_session')).toBe('abc 123');
     expect(parseCookieHeader('other=1', 'rdx_session')).toBeNull();
     expect(serializeSessionCookie('tok', 3600, true)).toContain('Secure');
+    expect(serializeSessionCookie('tok', 3600, true, 'none')).toContain('SameSite=None');
     expect(clearSessionCookie(false)).toContain('Max-Age=0');
+    expect(clearSessionCookie(true, 'none')).toContain('SameSite=None');
 
     const prodHeaders = buildSecurityHeaders('http://127.0.0.1:5173', allowed, true);
     expect(prodHeaders['Strict-Transport-Security']).toBeDefined();

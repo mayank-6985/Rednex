@@ -40,7 +40,12 @@ export async function POST(request: Request) {
     return jsonOk(session, {
       headers: {
         ...securityHeaders,
-        'Set-Cookie': serializeSessionCookie(rawToken, SESSION_TTL_SECONDS, env.cookieSecure),
+        'Set-Cookie': serializeSessionCookie(
+          rawToken,
+          SESSION_TTL_SECONDS,
+          env.cookieSecure,
+          env.cookieSameSite,
+        ),
       },
     });
   } catch (err) {
