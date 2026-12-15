@@ -37,7 +37,7 @@ export async function POST(request: Request) {
       {
         headers: {
           ...securityHeaders,
-          'Set-Cookie': clearSessionCookie(env.cookieSecure),
+          'Set-Cookie': clearSessionCookie(env.cookieSecure, env.cookieSameSite),
         },
       },
     );

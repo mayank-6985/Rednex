@@ -108,11 +108,12 @@ export function serializeSessionCookie(
   rawToken: string,
   maxAgeSeconds: number,
   secure: boolean,
+  sameSite: 'lax' | 'none' = 'lax',
 ): string {
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(rawToken)}`,
     'HttpOnly',
-    'SameSite=Lax',
+    sameSite === 'none' ? 'SameSite=None' : 'SameSite=Lax',
     'Path=/',
     `Max-Age=${maxAgeSeconds}`,
   ];
@@ -120,6 +121,6 @@ export function serializeSessionCookie(
   return parts.join('; ');
 }
 
-export function clearSessionCookie(secure: boolean): string {
-  return serializeSessionCookie('', 0, secure);
+export function clearSessionCookie(secure: boolean, sameSite: 'lax' | 'none' = 'lax'): string {
+  return serializeSessionCookie('', 0, secure, sameSite);
 }
