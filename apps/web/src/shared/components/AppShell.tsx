@@ -3,6 +3,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
   Activity,
   Boxes,
+  ClipboardList,
   GitBranch,
   History,
   LayoutGrid,
@@ -10,6 +11,7 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  PlusCircle,
   Users,
   Workflow,
   X,
@@ -58,6 +60,7 @@ const SidebarContent = memo(function SidebarContent({
   const canReadUsers = usePermission(PERMISSIONS.USERS_READ);
   const canReadAudit = usePermission(PERMISSIONS.AUDIT_READ);
   const canReadOrders = usePermission(PERMISSIONS.ORDERS_READ);
+  const canCreateOrders = usePermission(PERMISSIONS.ORDERS_CREATE);
   const canReadProductMaster = usePermission(PERMISSIONS.PRODUCT_MASTER_READ);
   const canManageProductMaster = usePermission(PERMISSIONS.PRODUCT_MASTER_MANAGE);
 
@@ -138,7 +141,7 @@ const SidebarContent = memo(function SidebarContent({
           collapsed ? 'px-2' : 'px-3',
         )}
       >
-        {canReadDashboard && (
+        {(canReadDashboard || canReadOrders || canCreateOrders || visibleStepGroups.length > 0) && (
           <nav aria-label="Overview" className="space-y-1">
             <p
               className={cn(
@@ -148,24 +151,65 @@ const SidebarContent = memo(function SidebarContent({
             >
               Overview
             </p>
-            <NavLink
-              to="/"
-              end
-              onClick={onNavigate}
-              title={collapsed ? 'Dashboard' : undefined}
-              className={({ isActive }) =>
-                cn(
-                  'flex min-h-[44px] items-center gap-3 rounded-xl px-3 text-sm font-medium transition-all duration-200 ease-out active:scale-[0.985]',
-                  collapsed && 'lg:justify-center lg:px-0',
-                  isActive
-                    ? 'bg-primary-soft text-primary ring-1 ring-inset ring-primary-border'
-                    : 'text-ink-muted hover:bg-surface-subtle hover:text-ink',
-                )
-              }
-            >
-              <LayoutGrid className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className={cn(collapsed && 'lg:sr-only')}>Dashboard</span>
-            </NavLink>
+            {canReadDashboard && (
+              <NavLink
+                to="/"
+                end
+                onClick={onNavigate}
+                title={collapsed ? 'Dashboard' : undefined}
+                className={({ isActive }) =>
+                  cn(
+                    'flex min-h-[44px] items-center gap-3 rounded-xl px-3 text-sm font-medium transition-all duration-200 ease-out active:scale-[0.985]',
+                    collapsed && 'lg:justify-center lg:px-0',
+                    isActive
+                      ? 'bg-primary-soft text-primary ring-1 ring-inset ring-primary-border'
+                      : 'text-ink-muted hover:bg-surface-subtle hover:text-ink',
+                  )
+                }
+              >
+                <LayoutGrid className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className={cn(collapsed && 'lg:sr-only')}>Dashboard</span>
+              </NavLink>
+            )}
+            {(canReadOrders || visibleStepGroups.length > 0) && (
+              <NavLink
+                to="/orders"
+                end
+                onClick={onNavigate}
+                title={collapsed ? 'Sales Orders' : undefined}
+                className={({ isActive }) =>
+                  cn(
+                    'flex min-h-[44px] items-center gap-3 rounded-xl px-3 text-sm font-medium transition-all duration-200 ease-out active:scale-[0.985]',
+                    collapsed && 'lg:justify-center lg:px-0',
+                    isActive && !currentStageParam
+                      ? 'bg-primary-soft text-primary ring-1 ring-inset ring-primary-border'
+                      : 'text-ink-muted hover:bg-surface-subtle hover:text-ink',
+                  )
+                }
+              >
+                <ClipboardList className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className={cn(collapsed && 'lg:sr-only')}>Sales Orders</span>
+              </NavLink>
+            )}
+            {canCreateOrders && (
+              <NavLink
+                to="/orders/new"
+                onClick={onNavigate}
+                title={collapsed ? 'New Order' : undefined}
+                className={({ isActive }) =>
+                  cn(
+                    'flex min-h-[44px] items-center gap-3 rounded-xl px-3 text-sm font-medium transition-all duration-200 ease-out active:scale-[0.985]',
+                    collapsed && 'lg:justify-center lg:px-0',
+                    isActive
+                      ? 'bg-primary-soft text-primary ring-1 ring-inset ring-primary-border'
+                      : 'text-ink-muted hover:bg-surface-subtle hover:text-ink',
+                  )
+                }
+              >
+                <PlusCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className={cn(collapsed && 'lg:sr-only')}>New Order</span>
+              </NavLink>
+            )}
           </nav>
         )}
 

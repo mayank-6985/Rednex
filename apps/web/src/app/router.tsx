@@ -33,6 +33,16 @@ const OrdersPlaceholderPage = lazy(() =>
     default: m.OrdersPlaceholderPage,
   })),
 );
+const NewOrderPage = lazy(() =>
+  import('@/features/orders/components/NewOrderPage').then((m) => ({
+    default: m.NewOrderPage,
+  })),
+);
+const OrderDetailPage = lazy(() =>
+  import('@/features/orders/components/OrderDetailPage').then((m) => ({
+    default: m.OrderDetailPage,
+  })),
+);
 const ProductMasterPage = lazy(() =>
   import('@/features/products/components/ProductMasterPage').then((m) => ({
     default: m.ProductMasterPage,
@@ -73,6 +83,8 @@ export function AppRouter() {
           <Route path="/users" element={<UsersPage />} />
           <Route path="/audit" element={<AuditPage />} />
           <Route path="/orders" element={<OrdersPlaceholderPage />} />
+          <Route path="/orders/new" element={<NewOrderPage />} />
+          <Route path="/orders/:id" element={<OrderDetailPage />} />
           <Route path="/product-master" element={<ProductMasterPage />} />
           <Route path="/product-master/new" element={<NewBrandPage />} />
           <Route path="/product-master/:id/edit" element={<NewBrandPage />} />

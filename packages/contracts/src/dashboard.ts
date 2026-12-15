@@ -52,6 +52,11 @@ export const RecentOrderDtoSchema = z.object({
   party: z.string().min(1),
   brand: z.string().min(1),
   plant: PlantSchema,
+  productType: z.enum(['Tablet', 'Capsule', 'Dry Syrup', 'Liquid', 'External']).optional(),
+  qtyBox: z.number().int().min(0).nullable().optional(),
+  qtyStrip: z.number().int().min(0).nullable().optional(),
+  qtyNos: z.number().int().min(0).nullable().optional(),
+  qtyDisplay: z.string().optional(),
   stageKey: z.string().min(1),
   stageLabel: z.string().min(1),
   stageColorToken: StageColorTokenSchema,
@@ -81,7 +86,18 @@ export type DashboardSummaryDto = z.infer<typeof DashboardSummaryDtoSchema>;
 export const OrdersListQuerySchema = PaginationQuerySchema.extend({
   plant: PlantFilterSchema,
   stage: z.string().trim().max(50).optional(),
+  status: z.string().trim().max(50).optional(),
   sla: z.enum(['all', 'overdue', 'due_soon']).default('all'),
+  fromDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter date in YYYY-MM-DD format')
+    .optional(),
+  toDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter date in YYYY-MM-DD format')
+    .optional(),
   search: SafeSearchStringSchema.optional(),
 }).strict();
 export type OrdersListQuery = z.infer<typeof OrdersListQuerySchema>;

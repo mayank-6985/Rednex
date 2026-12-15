@@ -11,6 +11,7 @@ import {
   ClipboardList,
   Clock,
   Pencil,
+  Plus,
   Search,
   ShieldAlert,
 } from 'lucide-react';
@@ -53,9 +54,12 @@ const OrderSlaRow = memo(function OrderSlaRow({
         <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-subtle md:hidden">
           Order No
         </span>
-        <span className="font-mono text-xs font-semibold text-ink font-tabular whitespace-nowrap">
+        <Link
+          to={`/orders/${order.id}`}
+          className="font-mono text-xs font-semibold text-primary hover:underline font-tabular whitespace-nowrap"
+        >
           {order.orderNo}
-        </span>
+        </Link>
       </td>
       <td className="flex items-center justify-between gap-2 md:table-cell md:px-5 md:py-3.5">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-subtle md:hidden">
@@ -65,6 +69,14 @@ const OrderSlaRow = memo(function OrderSlaRow({
           <p className="text-sm font-medium text-ink">{order.party}</p>
           <p className="text-xs text-ink-muted">{order.brand}</p>
         </div>
+      </td>
+      <td className="flex items-center justify-between gap-2 md:table-cell md:px-5 md:py-3.5">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-subtle md:hidden">
+          Qty
+        </span>
+        <span className="font-mono text-xs text-ink-muted font-tabular">
+          {order.qtyDisplay ?? (order.qtyNos ? `${order.qtyNos.toLocaleString('en-IN')} nos` : '—')}
+        </span>
       </td>
       <td className="flex items-center justify-between gap-2 md:table-cell md:px-5 md:py-3.5">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-subtle md:hidden">
@@ -124,9 +136,13 @@ const OrderSlaRow = memo(function OrderSlaRow({
 export function OrdersPlaceholderPage() {
   const { user, isLoading: authLoading } = useAuth();
   const canEditCompletionDays = usePermission(PERMISSIONS.WORKFLOW_MANAGE);
+  const canCreateOrder = usePermission(PERMISSIONS.ORDERS_CREATE);
   const [searchParams, setSearchParams] = useSearchParams();
 
   const stageKey = searchParams.get('stage') ?? undefined;
+  const statusFilter = searchParams.get('status') ?? undefined;
+  const fromDateParam = searchParams.get('fromDate') ?? '';
+  const toDateParam = searchParams.get('toDate') ?? '';
   const rawSla = searchParams.get('sla');
   const slaFilter: SlaFilter = rawSla === 'overdue' || rawSla === 'due_soon' ? rawSla : 'all';
 
@@ -139,8 +155,17 @@ export function OrdersPlaceholderPage() {
       : 'All';
 
   const [searchInput, setSearchInput] = useState(searchParams.get('q') ?? '');
+  const [fromDraft, setFromDraft] = useState(fromDateParam);
+  const [toDraft, setToDraft] = useState(toDateParam);
+  const [statusDraft, setStatusDraft] = useState(statusFilter ?? stageKey ?? 'all');
   const debouncedSearch = useDebouncedValue(searchInput, 200);
   const trimmedSearch = debouncedSearch.trim() || undefined;
+
+  useEffect(() => {
+    setFromDraft(fromDateParam);
+    setToDraft(toDateParam);
+    setStatusDraft(statusFilter ?? stageKey ?? 'all');
+  }, [fromDateParam, toDateParam, statusFilter, stageKey]);
 
   const { stages } = useStages(Boolean(user));
   const stage = useMemo(() => stages.find((s) => s.key === stageKey), [stages, stageKey]);
@@ -151,10 +176,13 @@ export function OrdersPlaceholderPage() {
       limit: 20,
       plant: effectivePlant,
       stage: stageKey,
+      status: statusFilter,
       sla: slaFilter,
+      fromDate: fromDateParam || undefined,
+      toDate: toDateParam || undefined,
       search: trimmedSearch,
     }),
-    [effectivePlant, stageKey, slaFilter, trimmedSearch],
+    [effectivePlant, stageKey, statusFilter, slaFilter, fromDateParam, toDateParam, trimmedSearch],
   );
 
   const ordersQuery = useOrders(queryParams, !authLoading && Boolean(user));
@@ -209,6 +237,39 @@ export function OrdersPlaceholderPage() {
     [plantLocked, setSearchParams],
   );
 
+  const handleApplyFilters = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (statusDraft && statusDraft !== 'all') {
+            next.set('status', statusDraft);
+            next.delete('stage');
+          } else {
+            next.delete('status');
+            next.delete('stage');
+          }
+          if (fromDraft) next.set('fromDate', fromDraft);
+          else next.delete('fromDate');
+          if (toDraft) next.set('toDate', toDraft);
+          else next.delete('toDate');
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [statusDraft, fromDraft, toDraft, setSearchParams],
+  );
+
+  const handleClearFilters = useCallback(() => {
+    setSearchInput('');
+    setFromDraft('');
+    setToDraft('');
+    setStatusDraft('all');
+    setSearchParams({}, { replace: true });
+  }, [setSearchParams]);
+
   const handleSaveDays = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
@@ -243,6 +304,7 @@ export function OrdersPlaceholderPage() {
     () => [
       { accessorKey: 'orderNo', header: 'Order No' },
       { accessorKey: 'party', header: 'Party / Brand' },
+      { accessorKey: 'qtyDisplay', header: 'Qty' },
       { accessorKey: 'stageStartedAt', header: 'Started' },
       { accessorKey: 'stageCompletionDays', header: 'Completion Days' },
       { accessorKey: 'slaLabel', header: 'Status & SLA' },
@@ -252,6 +314,7 @@ export function OrdersPlaceholderPage() {
   );
 
   const items = ordersQuery.data?.items ?? [];
+  const totalCount = ordersQuery.data?.meta?.total ?? items.length;
   const table = useReactTable({
     data: items,
     columns,
@@ -280,11 +343,11 @@ export function OrdersPlaceholderPage() {
           <p className="mt-1 text-sm text-ink-muted">
             {stage && stage.targetDays !== null
               ? `Default process completion target: ${stage.targetDays} ${stage.targetDays === 1 ? 'day' : 'days'}.`
-              : 'Live stage deadlines, 2-day due-soon warnings, and overdue tracking.'}
+              : `${totalCount} order(s) found.`}
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <label
             htmlFor="orders-plant-select"
             className="text-xs font-semibold uppercase tracking-wider text-ink-subtle"
@@ -302,6 +365,15 @@ export function OrdersPlaceholderPage() {
             <option value="Beta">Beta Plant</option>
             <option value="General">General Plant</option>
           </Select>
+          {canCreateOrder && (
+            <Link
+              to="/orders/new"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-primary px-4 text-sm font-semibold text-white shadow-xs transition-all hover:opacity-95 sm:min-h-[40px]"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              New Order
+            </Link>
+          )}
         </div>
       </div>
 
@@ -318,6 +390,98 @@ export function OrdersPlaceholderPage() {
           {feedback.text}
         </div>
       )}
+
+      <Card className="p-4 sm:p-5">
+        <form onSubmit={handleApplyFilters} className="grid grid-cols-1 gap-3 md:grid-cols-4">
+          <div className="relative">
+            <label
+              htmlFor="orders-search-input"
+              className="mb-1 block text-xs font-semibold text-ink-muted"
+            >
+              Search
+            </label>
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle"
+                aria-hidden="true"
+              />
+              <Input
+                id="orders-search-input"
+                type="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Order No / Party / Brand"
+                aria-label="Search orders"
+                className="pl-9"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="orders-status-select"
+              className="mb-1 block text-xs font-semibold text-ink-muted"
+            >
+              Status
+            </label>
+            <Select
+              id="orders-status-select"
+              value={statusDraft}
+              onChange={(e) => setStatusDraft(e.target.value)}
+            >
+              <option value="all">All statuses</option>
+              {stages
+                .filter((s) => s.isActive && !s.isTerminal)
+                .map((s) => (
+                  <option key={s.id} value={s.key}>
+                    {s.label}
+                  </option>
+                ))}
+              <option value="dispatched">Dispatched</option>
+              <option value="cancelled">Cancelled</option>
+            </Select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="orders-from-date"
+              className="mb-1 block text-xs font-semibold text-ink-muted"
+            >
+              From
+            </label>
+            <Input
+              id="orders-from-date"
+              type="date"
+              value={fromDraft}
+              onChange={(e) => setFromDraft(e.target.value)}
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="orders-to-date"
+              className="mb-1 block text-xs font-semibold text-ink-muted"
+            >
+              To
+            </label>
+            <Input
+              id="orders-to-date"
+              type="date"
+              value={toDraft}
+              onChange={(e) => setToDraft(e.target.value)}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 md:col-span-4">
+            <Button type="submit" size="sm">
+              Filter
+            </Button>
+            <Button type="button" variant="secondary" size="sm" onClick={handleClearFilters}>
+              Clear
+            </Button>
+          </div>
+        </form>
+      </Card>
 
       <Card className="overflow-hidden">
         <div className="flex flex-col gap-3 border-b border-border-subtle p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
@@ -348,21 +512,6 @@ export function OrdersPlaceholderPage() {
                 {tab.label}
               </button>
             ))}
-          </div>
-
-          <div className="relative w-full sm:w-72">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle"
-              aria-hidden="true"
-            />
-            <Input
-              type="search"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search order no, party, brand..."
-              aria-label="Search orders"
-              className="pl-9"
-            />
           </div>
         </div>
 

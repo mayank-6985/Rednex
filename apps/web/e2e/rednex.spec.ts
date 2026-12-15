@@ -197,7 +197,77 @@ test.describe('Rednex full-stack E2E (real Next.js API + MongoMemoryReplSet + Vi
     await page.reload();
     await expect(page.getByText('E2E-MOX 250 DRY SYRUP')).toBeVisible();
 
+    // 6. Sales Orders: Create Order (/orders/new) -> Detail (/orders/:id) -> Comment -> QC Stage Isolation
+    await page.getByRole('link', { name: 'New Order' }).click();
+    await expect(page.getByRole('heading', { name: 'New Sales Order' })).toBeVisible();
+    await page.getByLabel(/Select plant/i).selectOption('Beta');
+    await page.getByLabel(/Product type/i).selectOption('Dry Syrup');
+    await expect(page.getByLabel(/Order No/i)).toHaveValue(/RED-BD-\d{4}-\d{2}-0001/);
+    await page.getByLabel(/Party Name/i).fill('E2E Global Pharma');
+    await page.getByLabel(/Brand Name/i).click();
+    await page.getByRole('option', { name: /E2E-MOX 250 DRY SYRUP/i }).click();
+    await page.getByLabel(/Quantity of nos/i).fill('20000');
+    await page.getByLabel(/Rate \(Admin only\)/i).fill('17');
+    await page.getByRole('button', { name: 'Create Order' }).click();
+
+    await expect(page).toHaveURL(/\/orders\/[a-f0-9]{24}$/);
+    await expect(page.getByText('₹3,40,000.00')).toBeVisible();
+    await expect(page.getByTestId('stage-card-pis')).toBeVisible();
+    await expect(page.getByTestId('stage-card-qc')).toBeVisible();
+    await expect(page.getByTestId('stage-card-dispatch')).toBeVisible();
+
+    await page.getByPlaceholder(/Write a comment/i).fill('E2E order created cleanly.');
+    await page.getByRole('button', { name: /^Send$/i }).click();
+    await expect(page.getByText('E2E order created cleanly.')).toBeVisible();
+
+    // Check 360px mobile overflow on Order Detail
+    await page.setViewportSize({ width: 360, height: 800 });
+    const detailOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    );
+    expect(detailOverflow, 'Unexpected horizontal overflow on Order Detail at 360px').toBe(false);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Sales Orders list displays newly created order & filters cleanly
+    await page
+      .getByRole('navigation', { name: 'Overview' })
+      .getByRole('link', { name: 'Sales Orders' })
+      .click();
+    await expect(page.getByRole('heading', { name: 'Sales Orders' })).toBeVisible();
+    await expect(page.getByText('E2E Global Pharma')).toBeVisible();
+
+    // Sign in as QC (General plant) -> sees ONLY QC process card & zero Rate/Amount
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.getByLabel('Email address').fill('rajesh.mehta@rednexpharma.com');
+    await page.getByLabel('Password', { exact: true }).fill('QcPassword1!');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'New Order' })).toHaveCount(0);
+
+    await page
+      .getByRole('navigation', { name: 'Overview' })
+      .getByRole('link', { name: 'Sales Orders' })
+      .click();
+    await page.getByRole('link', { name: 'RDX-GT-2026-11-0014' }).click();
+    await expect(page.getByRole('heading', { name: 'RDX-GT-2026-11-0014' })).toBeVisible();
+    await expect(page.getByTestId('stage-card-qc')).toBeVisible();
+    await expect(page.getByTestId('stage-card-artwork')).toHaveCount(0);
+    await expect(page.getByTestId('stage-card-dispatch')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Cancel Order/i })).toHaveCount(0);
+    await expect(page.getByText('₹')).toHaveCount(0);
+
+    const qcCard = page.getByTestId('stage-card-qc');
+    await qcCard.getByLabel(/Receive Date/i).fill('2026-12-15');
+    await qcCard.getByRole('button', { name: /Save Draft/i }).click();
+    await expect(page.getByRole('status')).toContainText(/saved qc draft/i);
+
     // Update default stage completion days for PIS & sign in as Designer to verify scoped SLA alerts
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.getByLabel('Email address').fill('admin@rednexpharma.com');
+    await page.getByLabel('Password', { exact: true }).fill('AdminPassword1!');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+
     await page.getByRole('link', { name: 'Process Workflow' }).click();
     const pisInput = page.getByRole('spinbutton', { name: /completion days for pis/i });
     await pisInput.fill('9');

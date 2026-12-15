@@ -1,31 +1,50 @@
 import {
+  type AuditAction,
+  AddOrderCommentInputSchema,
   type ApiErrorCode,
+  CancelSalesOrderInputSchema,
   ChangePasswordRequestSchema,
   CreateRoleRequestSchema,
+  CreateSalesOrderInputSchema,
   CreateUserRequestSchema,
   DashboardSummaryQuerySchema,
   LoginRequestSchema,
+  NextOrderNumberQuerySchema,
+  ORDER_STAGE_KEYS,
+  type OrderBrandSnapshot,
   OrdersListQuerySchema,
   PERMISSION_CATALOG,
   PERMISSIONS,
   ReorderStagesInputSchema,
+  type StageStatusValue,
   ToggleStageParallelInputSchema,
+  UpdateOrderStageInputSchema,
   UpdateOrderStageSlaInputSchema,
   UpdateRoleRequestSchema,
+  UpdateSalesOrderInputSchema,
   UpdateStageTargetDaysInputSchema,
   UpdateUserRequestSchema,
   UpdateUserStatusRequestSchema,
   UserListQuerySchema,
   AuditLogListQuerySchema,
   applyParallelToggle,
+  calculateRequiredFoils,
   computeStageSlaStatus,
+  formatNextOrderNumber,
+  formatOrderQtyDisplay,
+  generateOrderNumberPrefix,
+  getStageReadPermission,
+  getStageUpdatePermission,
   hasPermission,
+  isBoxStripProductType,
+  isEditableOrderStageKey,
   resolveEffectivePermissions,
   CreateProductBrandInputSchema,
   ProductListQuerySchema,
   UpdateProductBrandInputSchema,
   UpdateProductStatusInputSchema,
   validateAndApplyReorder,
+  validateStageUpdatePayload,
 } from '@rednex/contracts';
 import { http, HttpResponse } from 'msw';
 import { getActiveUserRecord, mockState, toAuthUserDto, toUserDto } from './mockDb';
@@ -80,6 +99,15 @@ function mapMockOrderDto(
 
   const effectiveDays = order.stageCompletionDays ?? st?.targetDays ?? null;
   const sla = computeStageSlaStatus(order.stageStartedAt, effectiveDays, order.status);
+  const qtyDisplay =
+    order.qtyNos && order.qtyNos > 0
+      ? formatOrderQtyDisplay({
+          productType: order.productType ?? null,
+          qtyBox: order.qtyBox ?? null,
+          qtyStrip: order.qtyStrip ?? null,
+          qtyNos: order.qtyNos,
+        })
+      : undefined;
 
   return {
     id: order.id,
@@ -87,6 +115,11 @@ function mapMockOrderDto(
     party: order.party,
     brand: order.brand,
     plant: order.plant,
+    productType: order.productType,
+    qtyBox: order.qtyBox ?? null,
+    qtyStrip: order.qtyStrip ?? null,
+    qtyNos: order.qtyNos ?? null,
+    qtyDisplay,
     stageKey: order.stageKey,
     stageLabel: order.status === 'CANCELLED' ? 'Cancelled' : (st?.label ?? order.stageKey),
     stageColorToken: st?.colorToken ?? 'slate',
@@ -104,20 +137,92 @@ function mapMockOrderDto(
   };
 }
 
+function getActorPermissions(actor: (typeof mockState.users)[number]): ReadonlySet<string> {
+  const role = mockState.roles.find((r) => r.id === actor.roleId);
+  return resolveEffectivePermissions(role?.permissions ?? [], actor.status === 'active');
+}
+
+function mapMockOrderDetailDto(
+  order: (typeof mockState.orders)[number],
+  st: (typeof mockState.stages)[number] | undefined,
+  perms: ReadonlySet<string>,
+) {
+  const base = mapMockOrderDto(order, st);
+  const canViewRates = hasPermission(perms, PERMISSIONS.ORDERS_RATE_READ);
+  const accessibleStageKeys: string[] = [];
+  const editableStageKeys: string[] = [];
+  const stageData: Record<string, Record<string, unknown>> = {};
+  for (const key of ORDER_STAGE_KEYS) {
+    const readPerm = getStageReadPermission(key);
+    const updatePerm = getStageUpdatePermission(key);
+    const canRead = Boolean(readPerm && hasPermission(perms, readPerm));
+    const canUpdate = Boolean(updatePerm && hasPermission(perms, updatePerm));
+    if (canRead || canUpdate) {
+      accessibleStageKeys.push(key);
+      stageData[key] = order.stageData?.[key] ?? {};
+    }
+    if (canUpdate) editableStageKeys.push(key);
+  }
+
+  const stageStatuses: Record<string, StageStatusValue> = {};
+  for (const key of ORDER_STAGE_KEYS) {
+    const existing = order.stageStatuses?.[key];
+    if (existing) {
+      stageStatuses[key] = existing;
+    } else if (key === 'qa') {
+      stageStatuses[key] = order.qaStatus === 'APPROVED' ? 'completed' : 'in_progress';
+    } else if (order.status === 'DISPATCHED') {
+      stageStatuses[key] = 'completed';
+    } else if (order.stageKey === key && order.status === 'ACTIVE') {
+      stageStatuses[key] = 'in_progress';
+    } else {
+      stageStatuses[key] = 'upcoming';
+    }
+  }
+
+  const createdAt = order.createdAt ?? `${order.orderDate}T09:00:00.000Z`;
+  return {
+    ...base,
+    productId: order.productId ?? null,
+    brandSnapshot: order.brandSnapshot ?? null,
+    printedFoilKg: order.printedFoilKg ?? null,
+    baseFoilKg: order.baseFoilKg ?? null,
+    shelfLifeMonths: order.shelfLifeMonths ?? order.brandSnapshot?.shelfLifeMonths ?? null,
+    mfgCode: order.mfgCode ?? null,
+    mrp: order.mrp ?? order.brandSnapshot?.mrp ?? null,
+    rate: canViewRates ? (order.rate ?? null) : null,
+    amount: canViewRates ? (order.amount ?? null) : null,
+    remarks: order.remarks ?? null,
+    cancelReason: order.cancelReason ?? null,
+    version: order.version ?? 0,
+    canViewRates,
+    accessibleStageKeys,
+    editableStageKeys,
+    stageStatuses,
+    stageData,
+    history: [...(order.history ?? [])].sort((a, b) => b.timestamp.localeCompare(a.timestamp)),
+    comments: [...(order.comments ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    createdAt,
+    updatedAt: order.updatedAt ?? createdAt,
+  };
+}
+
+function nextMockSequence(prefix: string): number {
+  let maxSeq = 0;
+  for (const order of mockState.orders) {
+    if (order.orderNo.startsWith(prefix)) {
+      const n = Number.parseInt(order.orderNo.slice(prefix.length), 10);
+      if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+    }
+  }
+  return maxSeq + 1;
+}
+
 function recordAudit(params: {
   actor: { id: string; name: string; email: string };
   targetResource: 'user' | 'role' | 'stage' | 'order' | 'product';
   targetId: string;
-  action:
-    | 'create'
-    | 'update'
-    | 'status_change'
-    | 'password_reset'
-    | 'role_update'
-    | 'stage_reorder'
-    | 'stage_parallel_toggle'
-    | 'stage_target_days_update'
-    | 'order_sla_update';
+  action: AuditAction;
   summary: string;
   before: Record<string, unknown> | null;
   after: Record<string, unknown> | null;
@@ -724,9 +829,10 @@ export const handlers = [
     const parsed = OrdersListQuerySchema.safeParse(Object.fromEntries(url.searchParams));
     if (!parsed.success) return fail(400, 'VALIDATION_ERROR', 'Invalid orders query.');
 
-    const { page, limit, plant, stage, sla, search } = parsed.data;
+    const { page, limit, plant, stage, status, sla, fromDate, toDate, search } = parsed.data;
     const stageMap = new Map(mockState.stages.map((s) => [s.key, s]));
     const searchLower = search?.toLowerCase();
+    const statusLower = status && status !== 'all' ? status.toLowerCase() : null;
 
     const mapped = mockState.orders
       .filter((order) => {
@@ -734,7 +840,20 @@ export const handlers = [
         if (plant === 'All' && actorUser && actorUser.plantScope !== 'All') {
           if (order.plant !== actorUser.plantScope) return false;
         }
-        if (stage && stage !== 'all' && order.stageKey !== stage) return false;
+        if (statusLower === 'cancelled' && order.status !== 'CANCELLED') return false;
+        else if (statusLower === 'dispatched' && order.status !== 'DISPATCHED') return false;
+        else if (statusLower === 'active' && order.status !== 'ACTIVE') return false;
+        else if (
+          statusLower &&
+          !['cancelled', 'dispatched', 'active'].includes(statusLower) &&
+          order.stageKey !== statusLower
+        ) {
+          return false;
+        } else if (!statusLower && stage && stage !== 'all' && order.stageKey !== stage) {
+          return false;
+        }
+        if (fromDate && order.orderDate < fromDate) return false;
+        if (toDate && order.orderDate > toDate) return false;
         if (
           searchLower &&
           !order.orderNo.toLowerCase().includes(searchLower) &&
@@ -761,6 +880,397 @@ export const handlers = [
       data: mapped.slice(start, start + limit),
       meta: { page, limit, total, totalPages },
     });
+  }),
+
+  http.get('/api/orders/next-number', ({ request }) => {
+    const auth = requireAuth(PERMISSIONS.ORDERS_CREATE);
+    if ('error' in auth) return auth.error;
+    const url = new URL(request.url);
+    const parsed = NextOrderNumberQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+    if (!parsed.success) return fail(400, 'VALIDATION_ERROR', 'Invalid order number query.');
+    const dateStr = parsed.data.orderDate ?? new Date().toISOString().slice(0, 10);
+    const prefix = generateOrderNumberPrefix(parsed.data.plant, parsed.data.productType, dateStr);
+    const sequence = nextMockSequence(prefix);
+    return HttpResponse.json({
+      success: true,
+      data: { prefix, nextOrderNo: formatNextOrderNumber(prefix, sequence), sequence },
+    });
+  }),
+
+  http.post('/api/orders', async ({ request }) => {
+    const auth = requireAuth(PERMISSIONS.ORDERS_CREATE);
+    if ('error' in auth) return auth.error;
+    const perms = getActorPermissions(auth.actor);
+    const parsed = CreateSalesOrderInputSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) {
+      return fail(400, 'VALIDATION_ERROR', parsed.error.issues[0]?.message ?? 'Invalid order.');
+    }
+    const input = parsed.data;
+    const canWriteRates = hasPermission(perms, PERMISSIONS.ORDERS_RATE_READ);
+    if (input.rate !== undefined && input.rate !== null && !canWriteRates) {
+      return fail(403, 'FORBIDDEN', 'You do not have permission to set order rates.');
+    }
+    const product = mockState.products.find(
+      (p) => p.id === input.productId && p.status === 'active',
+    );
+    if (!product || product.plant !== input.plant || product.productType !== input.productType) {
+      return fail(400, 'VALIDATION_ERROR', 'Selected brand does not match plant and product type.');
+    }
+    const activeStages = [...mockState.stages]
+      .filter((s) => s.isActive && !s.isTerminal)
+      .sort((a, b) => a.displayOrder - b.displayOrder);
+    const firstStage = activeStages[0];
+    const initialStageKey = firstStage?.key ?? 'pis';
+    const prefix = generateOrderNumberPrefix(input.plant, input.productType, input.orderDate);
+    const orderNo = formatNextOrderNumber(prefix, nextMockSequence(prefix));
+    const foils = isBoxStripProductType(input.productType)
+      ? calculateRequiredFoils(input.qtyNos, product.packingMaster)
+      : { printedFoilKg: null, baseFoilKg: null };
+    const rate = canWriteRates ? (input.rate ?? null) : null;
+    const amount = rate !== null ? Math.round(rate * input.qtyNos * 100) / 100 : null;
+    const now = new Date().toISOString();
+    const brandSnapshot: OrderBrandSnapshot = {
+      productId: product.id,
+      plant: product.plant,
+      productType: product.productType,
+      brandName: product.brandName,
+      genericName: product.genericName,
+      packageStyle: product.packageStyle,
+      packingMaster: product.packingMaster,
+      tabletShapeMaster: product.tabletShapeMaster,
+      capsuleSize: product.capsuleSize,
+      capsuleColor: product.capsuleColor,
+      capsuleRemark: product.capsuleRemark,
+      bottleSpec: product.bottleSpec,
+      drySyrupCapSpec: product.drySyrupCapSpec,
+      sealingCapSpec: product.sealingCapSpec,
+      measuringCapSpec: product.measuringCapSpec,
+      lotionCapSpec: product.lotionCapSpec,
+      labelSpec: product.labelSpec,
+      externalSpec: product.externalSpec,
+      manufacturer: product.manufacturer,
+      hasLicenceNo: product.hasLicenceNo,
+      hasNeutralCode: product.hasNeutralCode,
+      market: product.market,
+      mrp: product.mrp,
+      shelfLifeMonths: product.shelfLifeMonths,
+      packagingOptions: product.packagingOptions,
+    };
+    const record = {
+      id: generateId('65c0'),
+      orderNo,
+      party: input.partyName.trim(),
+      brand: product.brandName
+        ? `${product.brandName} (${product.genericName})`
+        : product.genericName,
+      plant: input.plant,
+      productType: input.productType,
+      productId: product.id,
+      brandSnapshot,
+      qtyBox: isBoxStripProductType(input.productType) ? (input.qtyBox ?? null) : null,
+      qtyStrip: isBoxStripProductType(input.productType) ? (input.qtyStrip ?? null) : null,
+      qtyNos: input.qtyNos,
+      printedFoilKg: foils.printedFoilKg,
+      baseFoilKg: foils.baseFoilKg,
+      shelfLifeMonths: input.shelfLifeMonths,
+      mfgCode: null,
+      mrp: product.mrp,
+      rate,
+      amount,
+      remarks: input.remarks?.trim() || null,
+      cancelReason: null,
+      stageKey: initialStageKey,
+      status: 'ACTIVE' as const,
+      qaStatus: 'PENDING' as const,
+      orderDate: input.orderDate,
+      stageStartedAt: now,
+      stageCompletionDays: firstStage?.targetDays ?? null,
+      stageStatuses: {
+        pis: (initialStageKey === 'pis' ? 'in_progress' : 'upcoming') as StageStatusValue,
+        artwork: (initialStageKey === 'artwork' ? 'in_progress' : 'upcoming') as StageStatusValue,
+        qa: 'in_progress' as StageStatusValue,
+        pm_supply: (initialStageKey === 'pm_supply'
+          ? 'in_progress'
+          : 'upcoming') as StageStatusValue,
+        production: (initialStageKey === 'production'
+          ? 'in_progress'
+          : 'upcoming') as StageStatusValue,
+        qc: (initialStageKey === 'qc' ? 'in_progress' : 'upcoming') as StageStatusValue,
+        packing: (initialStageKey === 'packing' ? 'in_progress' : 'upcoming') as StageStatusValue,
+        dispatch: (initialStageKey === 'dispatch' ? 'in_progress' : 'upcoming') as StageStatusValue,
+      },
+      stageData: {},
+      history: [
+        {
+          id: generateId('65h0'),
+          action: 'order_created' as const,
+          summary: `Created sales order ${orderNo} at ${firstStage?.label ?? initialStageKey}`,
+          actorName: auth.actor.name,
+          actorEmail: auth.actor.email,
+          stageKey: initialStageKey,
+          timestamp: now,
+        },
+      ],
+      comments: [],
+      version: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    mockState.orders.unshift(record);
+    recordAudit({
+      actor: auth.actor,
+      targetResource: 'order',
+      targetId: record.id,
+      action: 'order_create',
+      summary: `Created sales order ${orderNo} for ${record.party}`,
+      before: null,
+      after: { orderNo, plant: record.plant, productType: record.productType },
+    });
+    return HttpResponse.json(
+      { success: true, data: mapMockOrderDetailDto(record, firstStage, perms) },
+      { status: 201 },
+    );
+  }),
+
+  http.get('/api/orders/:id', ({ params }) => {
+    const auth = requireAuth();
+    if ('error' in auth) return auth.error;
+    const perms = getActorPermissions(auth.actor);
+    const canView =
+      hasPermission(perms, PERMISSIONS.ORDERS_READ) ||
+      hasPermission(perms, PERMISSIONS.DASHBOARD_READ) ||
+      mockState.stages.some((s) => hasPermission(perms, s.requiredPermission));
+    if (!canView) return fail(403, 'FORBIDDEN', 'You do not have permission to view this order.');
+    const order = mockState.orders.find((o) => o.id === String(params.id));
+    if (!order) return fail(404, 'NOT_FOUND', 'Order not found.');
+    if (auth.actor.plantScope !== 'All' && order.plant !== auth.actor.plantScope) {
+      return fail(403, 'FORBIDDEN', 'You cannot view orders outside your assigned plant.');
+    }
+    const st = mockState.stages.find((s) => s.key === order.stageKey);
+    return HttpResponse.json({ success: true, data: mapMockOrderDetailDto(order, st, perms) });
+  }),
+
+  http.patch('/api/orders/:id', async ({ params, request }) => {
+    const auth = requireAuth(PERMISSIONS.ORDERS_UPDATE);
+    if ('error' in auth) return auth.error;
+    const perms = getActorPermissions(auth.actor);
+    const parsed = UpdateSalesOrderInputSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) return fail(400, 'VALIDATION_ERROR', 'Invalid order update.');
+    const order = mockState.orders.find((o) => o.id === String(params.id));
+    if (!order) return fail(404, 'NOT_FOUND', 'Order not found.');
+    if (order.status === 'CANCELLED')
+      return fail(409, 'CONFLICT', 'Cancelled orders cannot be edited.');
+    if ((order.version ?? 0) !== parsed.data.version) {
+      return fail(409, 'CONFLICT', 'Order was updated by another user. Refresh and retry.');
+    }
+    if (parsed.data.rate !== undefined && !hasPermission(perms, PERMISSIONS.ORDERS_RATE_READ)) {
+      return fail(403, 'FORBIDDEN', 'You do not have permission to edit order rates.');
+    }
+    const nextQtyNos = parsed.data.qtyNos ?? order.qtyNos ?? null;
+    const nextRate = parsed.data.rate !== undefined ? parsed.data.rate : (order.rate ?? null);
+    if (parsed.data.orderDate !== undefined) order.orderDate = parsed.data.orderDate;
+    if (parsed.data.partyName !== undefined) order.party = parsed.data.partyName.trim();
+    if (parsed.data.qtyBox !== undefined) order.qtyBox = parsed.data.qtyBox;
+    if (parsed.data.qtyStrip !== undefined) order.qtyStrip = parsed.data.qtyStrip;
+    if (parsed.data.qtyNos !== undefined) {
+      order.qtyNos = parsed.data.qtyNos;
+      if (isBoxStripProductType(order.productType)) {
+        const foils = calculateRequiredFoils(
+          parsed.data.qtyNos,
+          order.brandSnapshot?.packingMaster,
+        );
+        order.printedFoilKg = foils.printedFoilKg;
+        order.baseFoilKg = foils.baseFoilKg;
+      }
+    }
+    if (parsed.data.shelfLifeMonths !== undefined)
+      order.shelfLifeMonths = parsed.data.shelfLifeMonths;
+    if (parsed.data.mfgCode !== undefined) order.mfgCode = parsed.data.mfgCode || null;
+    if (parsed.data.mrp !== undefined) order.mrp = parsed.data.mrp || null;
+    if (parsed.data.remarks !== undefined) order.remarks = parsed.data.remarks || null;
+    order.rate = nextRate;
+    order.amount =
+      nextRate !== null && nextQtyNos !== null
+        ? Math.round(nextRate * nextQtyNos * 100) / 100
+        : null;
+    order.version = (order.version ?? 0) + 1;
+    order.updatedAt = new Date().toISOString();
+    order.history = [
+      ...(order.history ?? []),
+      {
+        id: generateId('65h0'),
+        action: 'order_updated',
+        summary: `Updated general information for ${order.orderNo}`,
+        actorName: auth.actor.name,
+        actorEmail: auth.actor.email,
+        stageKey: order.stageKey,
+        timestamp: order.updatedAt,
+      },
+    ];
+    const st = mockState.stages.find((s) => s.key === order.stageKey);
+    return HttpResponse.json({ success: true, data: mapMockOrderDetailDto(order, st, perms) });
+  }),
+
+  http.post('/api/orders/:id/cancel', async ({ params, request }) => {
+    const auth = requireAuth(PERMISSIONS.ORDERS_CANCEL);
+    if ('error' in auth) return auth.error;
+    const perms = getActorPermissions(auth.actor);
+    const parsed = CancelSalesOrderInputSchema.safeParse(await request.json().catch(() => ({})));
+    if (!parsed.success) return fail(400, 'VALIDATION_ERROR', 'Invalid cancellation request.');
+    const order = mockState.orders.find((o) => o.id === String(params.id));
+    if (!order) return fail(404, 'NOT_FOUND', 'Order not found.');
+    if (order.status !== 'ACTIVE') {
+      return fail(409, 'CONFLICT', 'Only active orders can be cancelled.');
+    }
+    const now = new Date().toISOString();
+    order.status = 'CANCELLED';
+    order.stageKey = 'cancelled';
+    order.cancelReason = parsed.data.reason?.trim() || null;
+    order.stageCompletionDays = null;
+    order.version = (order.version ?? 0) + 1;
+    order.updatedAt = now;
+    order.history = [
+      ...(order.history ?? []),
+      {
+        id: generateId('65h0'),
+        action: 'order_cancelled',
+        summary: order.cancelReason
+          ? `Cancelled order ${order.orderNo}: ${order.cancelReason}`
+          : `Cancelled order ${order.orderNo}`,
+        actorName: auth.actor.name,
+        actorEmail: auth.actor.email,
+        stageKey: 'cancelled',
+        timestamp: now,
+      },
+    ];
+    return HttpResponse.json({
+      success: true,
+      data: mapMockOrderDetailDto(order, undefined, perms),
+    });
+  }),
+
+  http.patch('/api/orders/:id/stages/:stageKey', async ({ params, request }) => {
+    const auth = requireAuth();
+    if ('error' in auth) return auth.error;
+    const perms = getActorPermissions(auth.actor);
+    const stageKey = String(params.stageKey).trim().toLowerCase();
+    if (!isEditableOrderStageKey(stageKey)) {
+      return fail(400, 'VALIDATION_ERROR', `Unknown process stage: ${stageKey}.`);
+    }
+    const updatePerm = getStageUpdatePermission(stageKey)!;
+    if (!hasPermission(perms, updatePerm)) {
+      return fail(403, 'FORBIDDEN', `You do not have permission to update the ${stageKey} stage.`);
+    }
+    const body = UpdateOrderStageInputSchema.safeParse(await request.json().catch(() => null));
+    if (!body.success) return fail(400, 'VALIDATION_ERROR', 'Invalid stage payload.');
+    const stageValid = validateStageUpdatePayload(stageKey, body.data.mode, body.data.data);
+    if (!stageValid.success) {
+      return fail(
+        400,
+        'VALIDATION_ERROR',
+        stageValid.error.issues[0]?.message ?? 'Invalid stage fields.',
+      );
+    }
+    const order = mockState.orders.find((o) => o.id === String(params.id));
+    if (!order) return fail(404, 'NOT_FOUND', 'Order not found.');
+    if (auth.actor.plantScope !== 'All' && order.plant !== auth.actor.plantScope) {
+      return fail(403, 'FORBIDDEN', 'You cannot modify orders outside your assigned plant.');
+    }
+    if (order.status !== 'ACTIVE') {
+      return fail(409, 'CONFLICT', 'Completed or cancelled orders cannot be modified.');
+    }
+
+    const activeOrdered = [...mockState.stages]
+      .filter((s) => s.isActive && !s.isTerminal)
+      .sort((a, b) => a.displayOrder - b.displayOrder);
+    const terminal = mockState.stages.find((s) => s.isTerminal);
+    const stageDoc = mockState.stages.find((s) => s.key === stageKey);
+    const now = new Date().toISOString();
+
+    order.stageData = { ...(order.stageData ?? {}), [stageKey]: stageValid.data };
+    order.stageStatuses = { ...(order.stageStatuses ?? {}) };
+    if (body.data.mode === 'complete') {
+      order.stageStatuses[stageKey] = 'completed';
+      if (stageKey === 'qa') {
+        order.qaStatus = 'APPROVED';
+      } else if (stageKey === 'dispatch') {
+        order.status = 'DISPATCHED';
+        order.stageKey = terminal?.key ?? 'dispatched';
+        order.stageCompletionDays = null;
+      } else if (order.stageKey === stageKey) {
+        const idx = activeOrdered.findIndex((s) => s.key === stageKey);
+        const nextStage = idx >= 0 ? activeOrdered[idx + 1] : undefined;
+        if (nextStage) {
+          order.stageKey = nextStage.key;
+          order.stageStartedAt = now;
+          order.stageCompletionDays = nextStage.targetDays ?? null;
+          order.stageStatuses[nextStage.key] = 'in_progress';
+        }
+      }
+    } else if (order.stageStatuses[stageKey] !== 'completed') {
+      order.stageStatuses[stageKey] = 'in_progress';
+    }
+    order.version = (order.version ?? 0) + 1;
+    order.updatedAt = now;
+    order.history = [
+      ...(order.history ?? []),
+      {
+        id: generateId('65h0'),
+        action: body.data.mode === 'complete' ? 'stage_completed' : 'stage_draft_saved',
+        summary:
+          body.data.mode === 'complete'
+            ? `Completed ${stageDoc?.label ?? stageKey} stage for ${order.orderNo}`
+            : `Saved ${stageDoc?.label ?? stageKey} draft for ${order.orderNo}`,
+        actorName: auth.actor.name,
+        actorEmail: auth.actor.email,
+        stageKey,
+        timestamp: now,
+      },
+    ];
+    const finalStage = mockState.stages.find((s) => s.key === order.stageKey);
+    return HttpResponse.json({
+      success: true,
+      data: mapMockOrderDetailDto(order, finalStage, perms),
+    });
+  }),
+
+  http.post('/api/orders/:id/comments', async ({ params, request }) => {
+    const auth = requireAuth();
+    if ('error' in auth) return auth.error;
+    const perms = getActorPermissions(auth.actor);
+    const parsed = AddOrderCommentInputSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) return fail(400, 'VALIDATION_ERROR', 'Comment cannot be empty.');
+    const order = mockState.orders.find((o) => o.id === String(params.id));
+    if (!order) return fail(404, 'NOT_FOUND', 'Order not found.');
+    const now = new Date().toISOString();
+    order.comments = [
+      ...(order.comments ?? []),
+      {
+        id: generateId('65cm'),
+        body: parsed.data.body.trim(),
+        authorId: auth.actor.id,
+        authorName: auth.actor.name,
+        authorEmail: auth.actor.email,
+        createdAt: now,
+      },
+    ];
+    order.history = [
+      ...(order.history ?? []),
+      {
+        id: generateId('65h0'),
+        action: 'comment_added',
+        summary: `${auth.actor.name} added a comment`,
+        actorName: auth.actor.name,
+        actorEmail: auth.actor.email,
+        stageKey: order.stageKey,
+        timestamp: now,
+      },
+    ];
+    const st = mockState.stages.find((s) => s.key === order.stageKey);
+    return HttpResponse.json(
+      { success: true, data: mapMockOrderDetailDto(order, st, perms) },
+      { status: 201 },
+    );
   }),
 
   http.patch('/api/orders/:id/stage-sla', async ({ params, request }) => {

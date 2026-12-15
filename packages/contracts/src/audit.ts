@@ -14,6 +14,11 @@ export const AuditActionSchema = z.enum([
   'stage_parallel_toggle',
   'stage_target_days_update',
   'order_sla_update',
+  'order_create',
+  'order_update',
+  'order_cancel',
+  'order_stage_update',
+  'order_comment',
 ]);
 export type AuditAction = z.infer<typeof AuditActionSchema>;
 

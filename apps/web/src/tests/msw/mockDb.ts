@@ -2,14 +2,20 @@ import {
   type AuditLogDto,
   type AuthUserDto,
   type ManufacturerMasterDto,
+  type OrderBrandSnapshot,
+  type OrderCommentDto,
+  type OrderHistoryEntryDto,
   type OrderStatus,
   PERMISSIONS,
   type PackingMasterDto,
   type Plant,
   type ProductBrandDto,
+  type ProductType,
   type QaStatus,
   type RoleDto,
+  type ShelfLifeMonths,
   type StageDefinitionDto,
+  type StageStatusValue,
   type TabletShapeMasterDto,
   type UserDto,
   resolveEffectivePermissions,
@@ -21,12 +27,34 @@ export interface MockOrderRecord {
   party: string;
   brand: string;
   plant: Plant;
+  productType?: ProductType;
+  productId?: string | null;
+  brandSnapshot?: OrderBrandSnapshot | null;
+  qtyBox?: number | null;
+  qtyStrip?: number | null;
+  qtyNos?: number | null;
+  printedFoilKg?: number | null;
+  baseFoilKg?: number | null;
+  shelfLifeMonths?: ShelfLifeMonths | null;
+  mfgCode?: string | null;
+  mrp?: string | null;
+  rate?: number | null;
+  amount?: number | null;
+  remarks?: string | null;
+  cancelReason?: string | null;
   stageKey: string;
   status: OrderStatus;
   qaStatus: QaStatus;
   orderDate: string;
   stageStartedAt: string;
   stageCompletionDays: number | null;
+  stageStatuses?: Record<string, StageStatusValue>;
+  stageData?: Record<string, Record<string, unknown>>;
+  history?: OrderHistoryEntryDto[];
+  comments?: OrderCommentDto[];
+  version?: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 function utcDaysAgoIso(days: number): string {
@@ -495,12 +523,44 @@ const SEED_ORDERS: MockOrderRecord[] = [
     party: 'Afrinext Overseas Pvt Ltd',
     brand: 'Afrimox 250mg Dry Syrup (Amoxicillin)',
     plant: 'Beta',
+    productType: 'Dry Syrup',
+    qtyNos: 20000,
+    shelfLifeMonths: 36,
+    rate: 17,
+    amount: 340000,
     stageKey: 'artwork',
     status: 'ACTIVE',
     qaStatus: 'PENDING',
     orderDate: '2026-12-01',
     stageStartedAt: utcDaysAgoIso(9),
     stageCompletionDays: 7, // Overdue by 2 days
+    stageStatuses: {
+      pis: 'completed',
+      artwork: 'in_progress',
+      qa: 'in_progress',
+      pm_supply: 'upcoming',
+      production: 'upcoming',
+      qc: 'upcoming',
+      packing: 'upcoming',
+      dispatch: 'upcoming',
+    },
+    stageData: {
+      pis: { documentsRequired: ['Packing Spec', 'Artwork Proof'] },
+      artwork: { monoBoxCode: 'ART-AFR-001' },
+    },
+    history: [
+      {
+        id: '65h000000000000000000001',
+        action: 'order_created',
+        summary: 'Created sales order RDX-BD-2026-12-0001',
+        actorName: 'Arvind Deshmukh',
+        actorEmail: 'admin@rednexpharma.com',
+        stageKey: 'pis',
+        timestamp: '2026-12-01T08:50:00.000Z',
+      },
+    ],
+    comments: [],
+    version: 0,
   },
   {
     id: '65c000000000000000000002',
@@ -508,12 +568,46 @@ const SEED_ORDERS: MockOrderRecord[] = [
     party: 'Wellona Pharma',
     brand: 'Wellmet-500 (Metformin 500mg BP)',
     plant: 'General',
+    productType: 'Tablet',
+    qtyBox: 3000,
+    qtyStrip: 30000,
+    qtyNos: 300000,
+    shelfLifeMonths: 36,
+    rate: 12.5,
+    amount: 3750000,
     stageKey: 'qc',
     status: 'ACTIVE',
     qaStatus: 'PENDING',
     orderDate: '2026-11-28',
     stageStartedAt: utcDaysAgoIso(1),
     stageCompletionDays: 3, // Due in 2 days (normal amber warning)
+    stageStatuses: {
+      pis: 'completed',
+      artwork: 'completed',
+      qa: 'in_progress',
+      pm_supply: 'completed',
+      production: 'completed',
+      qc: 'in_progress',
+      packing: 'upcoming',
+      dispatch: 'upcoming',
+    },
+    stageData: {
+      artwork: { monoBoxCode: 'ART-WM-99' },
+      qc: { receiveDate: '2026-12-12' },
+    },
+    history: [
+      {
+        id: '65h000000000000000000002',
+        action: 'order_created',
+        summary: 'Created sales order RDX-GT-2026-11-0014',
+        actorName: 'Arvind Deshmukh',
+        actorEmail: 'admin@rednexpharma.com',
+        stageKey: 'pis',
+        timestamp: '2026-11-28T08:00:00.000Z',
+      },
+    ],
+    comments: [],
+    version: 0,
   },
   {
     id: '65c000000000000000000003',

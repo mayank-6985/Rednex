@@ -1,6 +1,6 @@
-import { OrdersListQuerySchema } from '@rednex/contracts';
+import { CreateSalesOrderInputSchema, OrdersListQuerySchema, PERMISSIONS } from '@rednex/contracts';
 import { buildPaginationMeta } from '@/lib/queryHelpers';
-import { parseSearchQuery } from '@/lib/validation';
+import { parseJsonBody, parseSearchQuery } from '@/lib/validation';
 import { jsonOk } from '@/middleware/security';
 import { createPreflightHandler, withAuth } from '@/middleware/withAuth';
 import { orderService } from '@/services/order.service';
@@ -15,4 +15,10 @@ export const GET = withAuth({}, async (request, ctx) => {
     meta: buildPaginationMeta(query.page, query.limit, result.total),
     headers: ctx.securityHeaders,
   });
+});
+
+export const POST = withAuth({ permission: PERMISSIONS.ORDERS_CREATE }, async (request, ctx) => {
+  const input = await parseJsonBody(request, CreateSalesOrderInputSchema);
+  const created = await orderService.createOrder(ctx.user, ctx.permissions, input);
+  return jsonOk(created, { status: 201, headers: ctx.securityHeaders });
 });
