@@ -1,0 +1,26 @@
+import { ObjectIdStringSchema, PERMISSIONS, UpdateRoleRequestSchema } from '@rednex/contracts';
+import { AppError } from '@/lib/errors';
+import { parseJsonBody } from '@/lib/validation';
+import { jsonOk } from '@/middleware/security';
+import { createPreflightHandler, withAuth } from '@/middleware/withAuth';
+import { roleService } from '@/services/role.service';
+
+export const runtime = 'nodejs';
+export const OPTIONS = createPreflightHandler();
+
+export const PATCH = withAuth<{ id: string }>(
+  { permission: PERMISSIONS.ROLES_MANAGE },
+  async (request, ctx, params) => {
+    const idParsed = ObjectIdStringSchema.safeParse(params.id);
+    if (!idParsed.success) {
+      throw new AppError({
+        status: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid role identifier.',
+      });
+    }
+    const input = await parseJsonBody(request, UpdateRoleRequestSchema);
+    const updated = await roleService.updateRole(ctx.user, ctx.permissions, idParsed.data, input);
+    return jsonOk(updated, { headers: ctx.securityHeaders });
+  },
+);

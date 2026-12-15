@@ -1,0 +1,37 @@
+{
+  "name": "@rednex/api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev -p 3001",
+    "build": "next build",
+    "start": "next start -p 3001",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "migrate": "migrate-mongo up -f migrate-mongo-config.cjs",
+    "seed": "tsx src/db/seed.ts",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@rednex/contracts": "workspace:*",
+    "argon2": "^0.41.1",
+    "migrate-mongo": "^12.1.2",
+    "mongoose": "^8.12.1",
+    "next": "^15.2.4",
+    "pino": "^9.6.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tsx": "^4.19.3",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "@types/react": "^19.0.12",
+    "@types/react-dom": "^19.0.4",
+    "@vitest/coverage-v8": "^3.1.1",
+    "mongodb-memory-server": "^10.1.4",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}
