@@ -93,8 +93,10 @@ interface ProductFormState {
   hasLicenceNo: boolean;
   hasNeutralCode: boolean;
   market: MarketType | '';
+  mrp: string;
   shelfLifeMonths: ShelfLifeMonths | '';
   monoBox: boolean;
+  monoBoxQty: string;
   hasMotherBox: boolean;
   motherBoxNos: string;
   hasShrink: boolean;
@@ -144,8 +146,10 @@ function createInitialFormState(defaultPlant: Plant = 'Beta'): ProductFormState 
     hasLicenceNo: false,
     hasNeutralCode: false,
     market: '',
+    mrp: '',
     shelfLifeMonths: '',
     monoBox: false,
+    monoBoxQty: '',
     hasMotherBox: false,
     motherBoxNos: '',
     hasShrink: false,
@@ -210,8 +214,11 @@ function dtoToFormState(dto: ProductBrandDto): ProductFormState {
     hasLicenceNo: dto.hasLicenceNo,
     hasNeutralCode: dto.hasNeutralCode,
     market: dto.market,
+    mrp: dto.mrp ?? '',
     shelfLifeMonths: dto.shelfLifeMonths,
     monoBox: dto.packagingOptions.monoBox,
+    monoBoxQty:
+      dto.packagingOptions.monoBoxQty !== undefined ? String(dto.packagingOptions.monoBoxQty) : '',
     hasMotherBox: dto.packagingOptions.hasMotherBox,
     motherBoxNos:
       dto.packagingOptions.motherBoxNos !== undefined
@@ -343,9 +350,13 @@ function buildPayload(form: ProductFormState): Record<string, unknown> {
     hasLicenceNo: form.hasLicenceNo,
     hasNeutralCode: form.hasNeutralCode,
     market: form.market || undefined,
+    ...(form.market === 'Domestic' ? { mrp: form.mrp.trim() } : { mrp: null }),
     shelfLifeMonths: form.shelfLifeMonths || undefined,
     packagingOptions: {
       monoBox: form.monoBox,
+      ...(form.productType === 'Capsule' && form.monoBox && form.monoBoxQty
+        ? { monoBoxQty: Number(form.monoBoxQty) }
+        : {}),
       hasMotherBox: form.hasMotherBox,
       ...(form.hasMotherBox && form.motherBoxNos
         ? { motherBoxNos: Number(form.motherBoxNos) }
@@ -1225,6 +1236,22 @@ export function NewBrandPage() {
                 {fieldErrors.market && <p className="text-xs text-danger">{fieldErrors.market}</p>}
               </div>
 
+              {form.market === 'Domestic' && (
+                <div className="space-y-1.5">
+                  <label htmlFor="pm-mrp" className="block text-xs font-semibold text-ink">
+                    MRP *
+                  </label>
+                  <Input
+                    id="pm-mrp"
+                    value={form.mrp}
+                    onChange={(e) => setForm((prev) => ({ ...prev, mrp: e.target.value }))}
+                    placeholder="e.g. 145.00"
+                    className={cn(fieldErrors.mrp && 'border-danger-border')}
+                  />
+                  {fieldErrors.mrp && <p className="text-xs text-danger">{fieldErrors.mrp}</p>}
+                </div>
+              )}
+
               <div className="space-y-1.5">
                 <label htmlFor="pm-shelf-life" className="block text-xs font-semibold text-ink">
                   Shelf life *
@@ -1268,6 +1295,28 @@ export function NewBrandPage() {
               value={form.monoBox}
               onChange={(monoBox) => setForm((prev) => ({ ...prev, monoBox }))}
             />
+            {form.productType === 'Capsule' && form.monoBox && (
+              <div className="space-y-1.5">
+                <label htmlFor="pm-mono-box-qty" className="block text-xs font-semibold text-ink">
+                  Number of capsules *
+                </label>
+                <Input
+                  id="pm-mono-box-qty"
+                  type="number"
+                  min={1}
+                  value={form.monoBoxQty}
+                  onChange={(e) => setForm((prev) => ({ ...prev, monoBoxQty: e.target.value }))}
+                  className={cn(
+                    fieldErrors['packagingOptions.monoBoxQty'] && 'border-danger-border',
+                  )}
+                />
+                {fieldErrors['packagingOptions.monoBoxQty'] && (
+                  <p className="text-xs text-danger">
+                    {fieldErrors['packagingOptions.monoBoxQty']}
+                  </p>
+                )}
+              </div>
+            )}
 
             <YesNoRadioGroup
               label="Mother box *"
@@ -1278,7 +1327,9 @@ export function NewBrandPage() {
             {form.hasMotherBox && (
               <div className="space-y-1.5">
                 <label htmlFor="pm-mother-nos" className="block text-xs font-semibold text-ink">
-                  No. of nos in one mother box *
+                  {form.monoBox
+                    ? 'No. of mono box in one motherbox *'
+                    : 'No. of nos in one mother box *'}
                 </label>
                 <Input
                   id="pm-mother-nos"
@@ -1399,7 +1450,16 @@ export function NewBrandPage() {
                             ),
                           }))
                         }
+                        className={cn(
+                          fieldErrors[`packagingOptions.batches.${idx}.batchNo`] &&
+                            'border-danger-border',
+                        )}
                       />
+                      {fieldErrors[`packagingOptions.batches.${idx}.batchNo`] && (
+                        <p className="text-xs text-danger">
+                          {fieldErrors[`packagingOptions.batches.${idx}.batchNo`]}
+                        </p>
+                      )}
                     </div>
                     <div className="space-y-1.5 sm:col-span-3">
                       <label
@@ -1421,7 +1481,16 @@ export function NewBrandPage() {
                             ),
                           }))
                         }
+                        className={cn(
+                          fieldErrors[`packagingOptions.batches.${idx}.mfgDate`] &&
+                            'border-danger-border',
+                        )}
                       />
+                      {fieldErrors[`packagingOptions.batches.${idx}.mfgDate`] && (
+                        <p className="text-xs text-danger">
+                          {fieldErrors[`packagingOptions.batches.${idx}.mfgDate`]}
+                        </p>
+                      )}
                     </div>
                     <div className="space-y-1.5 sm:col-span-4">
                       <label
@@ -1443,7 +1512,16 @@ export function NewBrandPage() {
                             ),
                           }))
                         }
+                        className={cn(
+                          fieldErrors[`packagingOptions.batches.${idx}.expDate`] &&
+                            'border-danger-border',
+                        )}
                       />
+                      {fieldErrors[`packagingOptions.batches.${idx}.expDate`] && (
+                        <p className="text-xs text-danger">
+                          {fieldErrors[`packagingOptions.batches.${idx}.expDate`]}
+                        </p>
+                      )}
                     </div>
                     <div className="sm:col-span-1 flex justify-end">
                       {form.batches.length > 1 && (
@@ -1483,6 +1561,15 @@ export function NewBrandPage() {
               </div>
             )}
           </section>
+
+          {submitError && (
+            <div
+              data-testid="submit-error-footer"
+              className="rounded-xl border border-danger-border bg-danger-soft px-4 py-2.5 text-xs font-medium text-danger"
+            >
+              {submitError}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-end gap-3 border-t border-border-subtle pt-4">
             <Link

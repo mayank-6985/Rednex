@@ -179,9 +179,11 @@ export async function runSeed(): Promise<void> {
       hasLicenceNo: true,
       hasNeutralCode: true,
       market: 'Domestic' as const,
+      mrp: '145.00',
       shelfLifeMonths: 24 as const,
       packagingOptions: {
         monoBox: true,
+        monoBoxQty: 100,
         hasMotherBox: false,
         hasShrink: true,
         shrinkNos: 10,
@@ -243,6 +245,7 @@ export async function runSeed(): Promise<void> {
       hasLicenceNo: true,
       hasNeutralCode: true,
       market: 'Domestic' as const,
+      mrp: '95.00',
       shelfLifeMonths: 24 as const,
       packagingOptions: {
         monoBox: true,

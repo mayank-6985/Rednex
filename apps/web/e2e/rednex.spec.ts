@@ -131,6 +131,102 @@ test.describe('Rednex full-stack E2E (real Next.js API + MongoMemoryReplSet + Vi
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page.getByRole('alert')).toContainText(/deactivated/i);
 
+    // 5. SLA completion days, Overdue/Due-Soon visibility (Admin vs Designer) & Product Master E2E
+    await page.getByLabel('Email address').fill('admin@rednexpharma.com');
+    await page.getByLabel('Password', { exact: true }).fill('AdminPassword1!');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Order summary metrics' })).toContainText(
+      /delayed \/ overdue/i,
+    );
+
+    // Navigate to Product Master (ensure no Standard Master link) & create new Brand persisted in MongoDB
+    await expect(page.getByRole('link', { name: 'Product Master' })).toBeVisible();
+    await expect(page.getByRole('link', { name: /standard master/i })).toHaveCount(0);
+    await page.getByRole('link', { name: 'Product Master' }).click();
+    await expect(page.getByRole('heading', { name: 'Product Master' })).toBeVisible();
+    await page.getByRole('link', { name: 'New Brand' }).click();
+
+    // Check 360px mobile overflow on New Brand form
+    await page.setViewportSize({ width: 360, height: 800 });
+    const newBrandOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    );
+    expect(newBrandOverflow, 'Unexpected horizontal overflow on New Brand at 360px').toBe(false);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    await page.getByLabel('Select plant *').selectOption('Beta');
+    await page.getByLabel('Product type *').selectOption('Dry Syrup');
+    await page
+      .getByRole('group', { name: /is brand name available/i })
+      .getByRole('radio', { name: 'Yes' })
+      .click();
+    await page.getByLabel(/^Brand name/i).fill('E2E-MOX 250 DRY SYRUP');
+    await page.getByLabel(/Generic name/i).fill('Amoxicillin Trihydrate 250mg');
+    await page.getByLabel(/Package style/i).fill('60ML Bottle');
+    await page.getByLabel(/Size of bottle/i).fill('60ML');
+    await page.getByLabel(/Type of bottle/i).selectOption('PET');
+    await page.getByLabel(/Color of bottle/i).fill('Amber');
+    await page.getByLabel(/Type of cap/i).selectOption('Plastic');
+    await page.getByLabel(/Plain or printed/i).selectOption('Printed');
+    await page.getByLabel(/Remark for printed/i).fill('Rednex Branded');
+    await page.getByLabel(/Diameter of cap/i).selectOption('28');
+    await page.getByLabel(/Length \(MM\)/i).fill('98');
+    await page.getByLabel(/Height \(MM\)/i).fill('44');
+    await page.getByRole('group', { name: /wfi/i }).getByRole('radio', { name: 'Yes' }).click();
+
+    const mfgLookup = page.getByLabel(/Manufactured by/i);
+    await mfgLookup.click();
+    await page.getByRole('option', { name: /REDNEX \(GUJ\/DRUGS\/G\/28\/1888\)/i }).click();
+    await page
+      .getByRole('group', { name: /licence no/i })
+      .getByRole('radio', { name: 'Yes' })
+      .click();
+    await page.getByLabel(/Market/i).selectOption('Export');
+    await page.getByLabel(/Shelf life/i).selectOption('24');
+    await page
+      .getByRole('group', { name: /batch no\./i })
+      .getByRole('radio', { name: 'Yes' })
+      .click();
+    await page.getByLabel(/Batch no\. 1/i).fill('E2EB01');
+    await page.getByLabel(/Mfg date 1/i).fill('06/2026');
+    await page.getByLabel(/Exp date 1/i).fill('05/2028');
+    await page.getByRole('button', { name: 'Create Brand' }).click();
+
+    await expect(page).toHaveURL(/\/product-master$/);
+    await page.reload();
+    await expect(page.getByText('E2E-MOX 250 DRY SYRUP')).toBeVisible();
+
+    // Update default stage completion days for PIS & sign in as Designer to verify scoped SLA alerts
+    await page.getByRole('link', { name: 'Process Workflow' }).click();
+    const pisInput = page.getByRole('spinbutton', { name: /completion days for pis/i });
+    await pisInput.fill('9');
+    await page.getByRole('button', { name: /save days for pis/i }).click();
+    await expect(page.getByRole('status')).toContainText(/updated completion days for pis/i);
+
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.getByLabel('Email address').fill('neha.kulkarni@rednexpharma.com');
+    await page.getByLabel('Password', { exact: true }).fill('DesignPassword1!');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+
+    const attentionRegion = page.getByRole('region', {
+      name: /process deadlines needing attention/i,
+    });
+    await expect(attentionRegion).toContainText('Artwork');
+    await expect(attentionRegion).not.toContainText('Dispatch');
+
+    await page.goto('/orders?stage=artwork');
+    await expect(page.getByRole('heading', { name: 'Artwork Orders' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /edit completion days/i })).toHaveCount(0);
+
+    // Check 360px mobile overflow on Stage Orders view
+    await page.setViewportSize({ width: 360, height: 800 });
+    const ordersOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    );
+    expect(ordersOverflow, 'Unexpected horizontal overflow on Orders at 360px').toBe(false);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
     // Ignore intentional 401/403 network console logs from negative auth tests; fail on runtime errors
     const unexpectedErrors = consoleErrors.filter(
       (msg) => !msg.includes('status of 401') && !msg.includes('status of 403'),

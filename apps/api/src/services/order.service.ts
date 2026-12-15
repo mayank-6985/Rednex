@@ -79,6 +79,13 @@ export const orderService = {
       if (!existing) {
         throw new AppError({ status: 404, code: 'NOT_FOUND', message: 'Order not found.' });
       }
+      if (existing.status !== 'ACTIVE') {
+        throw new AppError({
+          status: 409,
+          code: 'CONFLICT',
+          message: 'Only active orders track stage completion days.',
+        });
+      }
       if (actor.plantScope !== 'All' && existing.plant !== actor.plantScope) {
         throw new AppError({
           status: 403,

@@ -430,7 +430,7 @@ export function ProductMasterPage() {
           <DialogTitle>{viewingProduct ? displayTitle(viewingProduct) : ''}</DialogTitle>
           <DialogDescription>
             {viewingProduct
-              ? `${viewingProduct.plant} Plant · ${viewingProduct.productType} · ${viewingProduct.market} (${viewingProduct.shelfLifeMonths} months shelf life)`
+              ? `${viewingProduct.plant} Plant · ${viewingProduct.productType} · ${viewingProduct.market}${viewingProduct.mrp ? ` (MRP: ${viewingProduct.mrp})` : ''} (${viewingProduct.shelfLifeMonths} months shelf life)`
               : ''}
           </DialogDescription>
 
@@ -522,8 +522,12 @@ export function ProductMasterPage() {
                   Packaging Options
                 </p>
                 <p className="text-ink">
-                  Mono Box: {viewingProduct.packagingOptions.monoBox ? 'Yes' : 'No'} &middot; Mother
-                  Box:{' '}
+                  Mono Box: {viewingProduct.packagingOptions.monoBox ? 'Yes' : 'No'}
+                  {viewingProduct.packagingOptions.monoBox &&
+                  viewingProduct.packagingOptions.monoBoxQty
+                    ? ` (${viewingProduct.packagingOptions.monoBoxQty} capsules)`
+                    : ''}{' '}
+                  &middot; Mother Box: Box:{' '}
                   {viewingProduct.packagingOptions.hasMotherBox
                     ? `Yes (${viewingProduct.packagingOptions.motherBoxNos} nos)`
                     : 'No'}{' '}

@@ -1035,6 +1035,28 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     );
     expect(badOrderDays.status).toBe(400);
 
+    // Non-active (DISPATCHED / CANCELLED) orders cannot have completion days edited (409)
+    const allOrdersRes = await ordersGet(
+      makeReq('http://127.0.0.1:3001/api/orders', { auth: admin }),
+      emptyCtx,
+    );
+    const allOrders = z
+      .array(RecentOrderDtoSchema)
+      .parse(((await allOrdersRes.json()) as { data: unknown }).data);
+    const dispatchedOrder = allOrders.find((o) => o.status === 'DISPATCHED')!;
+    expect(
+      (
+        await orderSlaPatch(
+          makeReq(`http://127.0.0.1:3001/api/orders/${dispatchedOrder.id}/stage-sla`, {
+            method: 'PATCH',
+            auth: admin,
+            body: { stageCompletionDays: 10 },
+          }),
+          { params: Promise.resolve({ id: dispatchedOrder.id }) },
+        )
+      ).status,
+    ).toBe(409);
+
     const adminOrderPatch = await orderSlaPatch(
       makeReq(`http://127.0.0.1:3001/api/orders/${artworkOrder.id}/stage-sla`, {
         method: 'PATCH',
@@ -1361,6 +1383,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
       hasLicenceNo: true,
       hasNeutralCode: true,
       market: 'Domestic' as const,
+      mrp: '42.00',
       shelfLifeMonths: 36 as const,
       packagingOptions: {
         monoBox: false,

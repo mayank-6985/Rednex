@@ -307,6 +307,40 @@ describe('Product Master module & New Brand form', () => {
     await user.type(screen.getByLabelText(/capsule size/i), 'Size 0');
     await user.type(screen.getByLabelText(/capsule color/i), 'Red / White');
     await user.type(screen.getByLabelText(/^remark$/i), 'Hard gelatin');
+    // Capsule + Mono box Yes -> Number of capsules; Mother box Yes -> No. of mono box in one motherbox
+    await user.click(
+      within(screen.getByRole('group', { name: /mono box/i })).getByRole('radio', { name: /yes/i }),
+    );
+    const capQty = screen.getByLabelText(/number of capsules/i);
+    await user.type(capQty, '100');
+    await user.clear(capQty);
+    await user.click(
+      within(screen.getByRole('group', { name: /mother box/i })).getByRole('radio', {
+        name: /yes/i,
+      }),
+    );
+    expect(screen.getByLabelText(/no\. of mono box in one motherbox/i)).toBeInTheDocument();
+    // Domestic shows MRP * (validates required when blank), Export hides MRP *
+    await user.type(screen.getByLabelText(/generic name/i), 'Omeprazole 20mg');
+    await user.type(screen.getByLabelText(/package style/i), '10x10');
+    const capPackInput = screen.getByLabelText(/packing type & size/i);
+    await user.click(capPackInput);
+    await user.keyboard('{Enter}');
+    const capMfgInput = screen.getByLabelText(/manufactured by/i);
+    await user.click(capMfgInput);
+    await user.keyboard('{Enter}');
+    await user.selectOptions(screen.getByLabelText(/shelf life/i), '24');
+    await user.selectOptions(screen.getByLabelText(/market/i), 'Domestic');
+    const mrpInput = screen.getByLabelText(/^mrp \*/i);
+    await user.type(mrpInput, '125');
+    await user.clear(mrpInput);
+    await user.click(screen.getByRole('button', { name: /create brand/i }));
+    expect(
+      (await screen.findAllByText(/mrp is required for domestic market/i)).length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/number of capsules is required/i)).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText(/market/i), 'Export');
+    expect(screen.queryByLabelText(/^mrp \*/i)).not.toBeInTheDocument();
     const packInput = screen.getByLabelText(/packing type & size/i);
     await user.click(packInput);
     await user.keyboard('{Enter}');
@@ -332,7 +366,22 @@ describe('Product Master module & New Brand form', () => {
     await user.clear(screen.getByLabelText(/length \(mm\)/i));
     await user.clear(screen.getByLabelText(/height \(mm\)/i));
     await user.click(screen.getByRole('button', { name: /create brand/i }));
-    expect(await screen.findByText(/size of bottle is required/i)).toBeInTheDocument();
+    expect(
+      (await screen.findAllByText(/size of bottle is required/i)).length,
+    ).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/label length \(mm\) is required/i)).toBeInTheDocument();
+
+    // Invalid MM/YYYY batch date surfaces inline field error below batch row and footer summary
+    await user.click(
+      within(screen.getByRole('group', { name: /batch no\./i })).getByRole('radio', {
+        name: /yes/i,
+      }),
+    );
+    await user.type(screen.getByLabelText(/batch no\. 1/i), 'BAD01');
+    await user.type(screen.getByLabelText(/mfg date 1/i), '13/2026');
+    await user.type(screen.getByLabelText(/exp date 1/i), '05/2028');
+    await user.click(screen.getByRole('button', { name: /create brand/i }));
+    expect(await screen.findByText(/enter month and year in mm\/yyyy format/i)).toBeInTheDocument();
+    expect(screen.getByTestId('submit-error-footer')).toBeInTheDocument();
   });
 });

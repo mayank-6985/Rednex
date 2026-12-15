@@ -156,6 +156,7 @@ export const ProductBatchItemSchema = z
 export const PackagingOptionsSchema = z
   .object({
     monoBox: z.boolean(),
+    monoBoxQty: z.coerce.number().int().min(1).max(100000).optional(),
     hasMotherBox: z.boolean(),
     motherBoxNos: z.coerce.number().int().min(1).max(100000).optional(),
     hasShrink: z.boolean(),
@@ -204,6 +205,7 @@ const ProductBrandCoreSchema = z
 
     // Market & Shelf Life
     market: MarketTypeSchema,
+    mrp: z.string().trim().max(40).nullable().optional(),
     shelfLifeMonths: ShelfLifeMonthsSchema,
 
     // Packaging Options
@@ -415,7 +417,22 @@ function validateProductBrandRules(
     }
   }
 
+  if (data.market === 'Domestic' && (!data.mrp || !data.mrp.trim())) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['mrp'],
+      message: 'MRP is required for Domestic market.',
+    });
+  }
+
   const pkg = data.packagingOptions;
+  if (data.productType === 'Capsule' && pkg.monoBox && (!pkg.monoBoxQty || pkg.monoBoxQty < 1)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['packagingOptions', 'monoBoxQty'],
+      message: 'Number of capsules is required when Mono box is Yes.',
+    });
+  }
   if (pkg.hasMotherBox && (!pkg.motherBoxNos || pkg.motherBoxNos < 1)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -504,6 +521,7 @@ export const ProductBrandDtoSchema = z.object({
   hasLicenceNo: z.boolean(),
   hasNeutralCode: z.boolean(),
   market: MarketTypeSchema,
+  mrp: z.string().nullable().default(null),
   shelfLifeMonths: ShelfLifeMonthsSchema,
   packagingOptions: PackagingOptionsSchema,
   status: ProductStatusSchema,

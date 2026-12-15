@@ -92,9 +92,14 @@ function buildPersistencePayload(input: CreateProductBrandInput) {
     hasLicenceNo: input.hasLicenceNo,
     hasNeutralCode: input.hasNeutralCode,
     market: input.market,
+    mrp: input.market === 'Domestic' ? (input.mrp?.trim() ?? null) : null,
     shelfLifeMonths: input.shelfLifeMonths,
     packagingOptions: {
       ...input.packagingOptions,
+      monoBoxQty:
+        input.productType === 'Capsule' && input.packagingOptions.monoBox
+          ? input.packagingOptions.monoBoxQty
+          : undefined,
       batches: input.packagingOptions.hasBatchNo ? input.packagingOptions.batches : [],
     },
   };

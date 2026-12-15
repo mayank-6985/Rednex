@@ -66,6 +66,8 @@ export function AuditPage() {
           <option value="user">Users</option>
           <option value="role">Roles</option>
           <option value="stage">Workflow Stages</option>
+          <option value="order">Order SLA</option>
+          <option value="product">Product Master</option>
         </Select>
       </div>
 

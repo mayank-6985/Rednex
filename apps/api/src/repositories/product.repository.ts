@@ -137,9 +137,11 @@ export interface ProductDoc {
   hasLicenceNo: boolean;
   hasNeutralCode: boolean;
   market: MarketType;
+  mrp: string | null;
   shelfLifeMonths: ShelfLifeMonths;
   packagingOptions: {
     monoBox: boolean;
+    monoBoxQty?: number;
     hasMotherBox: boolean;
     motherBoxNos?: number;
     hasShrink: boolean;
@@ -186,6 +188,7 @@ const ProductSchema = new Schema<ProductDoc>(
     hasLicenceNo: { type: Boolean, required: true },
     hasNeutralCode: { type: Boolean, required: true },
     market: { type: String, enum: ['Domestic', 'Export'], required: true },
+    mrp: { type: String, default: null, trim: true },
     shelfLifeMonths: { type: Number, enum: [12, 18, 24, 36, 48], required: true },
     packagingOptions: { type: Schema.Types.Mixed, required: true },
     status: { type: String, enum: ['active', 'inactive'], default: 'active' },
@@ -265,9 +268,11 @@ export function toProductBrandDto(
     hasLicenceNo: doc.hasLicenceNo,
     hasNeutralCode: doc.hasNeutralCode,
     market: doc.market,
+    mrp: doc.mrp ?? null,
     shelfLifeMonths: doc.shelfLifeMonths,
     packagingOptions: {
       monoBox: Boolean(doc.packagingOptions.monoBox),
+      monoBoxQty: doc.packagingOptions.monoBoxQty,
       hasMotherBox: Boolean(doc.packagingOptions.hasMotherBox),
       motherBoxNos: doc.packagingOptions.motherBoxNos,
       hasShrink: Boolean(doc.packagingOptions.hasShrink),

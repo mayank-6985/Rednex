@@ -756,6 +756,7 @@ const SEED_PRODUCTS: ProductBrandDto[] = [
     hasLicenceNo: false,
     hasNeutralCode: true,
     market: 'Export',
+    mrp: null,
     shelfLifeMonths: 36,
     packagingOptions: {
       monoBox: true,
@@ -798,6 +799,7 @@ const SEED_PRODUCTS: ProductBrandDto[] = [
     hasLicenceNo: true,
     hasNeutralCode: false,
     market: 'Export',
+    mrp: null,
     shelfLifeMonths: 36,
     packagingOptions: {
       monoBox: true,
@@ -841,9 +843,11 @@ const SEED_PRODUCTS: ProductBrandDto[] = [
     hasLicenceNo: true,
     hasNeutralCode: true,
     market: 'Domestic',
+    mrp: '145.00',
     shelfLifeMonths: 24,
     packagingOptions: {
       monoBox: true,
+      monoBoxQty: 100,
       hasMotherBox: false,
       hasShrink: true,
       shrinkNos: 10,
@@ -896,6 +900,7 @@ const SEED_PRODUCTS: ProductBrandDto[] = [
     hasLicenceNo: true,
     hasNeutralCode: false,
     market: 'Export',
+    mrp: null,
     shelfLifeMonths: 36,
     packagingOptions: {
       monoBox: false,
@@ -941,6 +946,7 @@ const SEED_PRODUCTS: ProductBrandDto[] = [
     hasLicenceNo: true,
     hasNeutralCode: true,
     market: 'Domestic',
+    mrp: '95.00',
     shelfLifeMonths: 24,
     packagingOptions: {
       monoBox: true,

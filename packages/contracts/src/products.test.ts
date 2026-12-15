@@ -33,6 +33,7 @@ describe('Product Master contracts', () => {
       hasLicenceNo: true,
       hasNeutralCode: true,
       market: 'Domestic',
+      mrp: '85.00',
       shelfLifeMonths: 24,
       packagingOptions: basePackagingNo,
     });
@@ -181,6 +182,7 @@ describe('Product Master contracts', () => {
       hasLicenceNo: true,
       hasNeutralCode: true,
       market: 'Domestic',
+      mrp: '120.00',
       shelfLifeMonths: 24,
       packagingOptions: basePackagingNo,
     });
@@ -201,6 +203,7 @@ describe('Product Master contracts', () => {
       hasLicenceNo: true,
       hasNeutralCode: true,
       market: 'Domestic',
+      mrp: '95.00',
       shelfLifeMonths: 24,
       packagingOptions: basePackagingNo,
     });
@@ -263,9 +266,33 @@ describe('Product Master contracts', () => {
       hasLicenceNo: true,
       hasNeutralCode: false,
       market: 'Domestic' as const,
+      mrp: '110.00',
       shelfLifeMonths: 24 as const,
       packagingOptions: basePackagingNo,
     };
+
+    // Missing Domestic MRP rejected
+    expect(
+      CreateProductBrandInputSchema.safeParse({
+        ...baseCommon,
+        productType: 'Tablet',
+        packingMasterId: '659000000000000000000101',
+        tabletShapeMasterId: '659000000000000000000201',
+        mrp: '',
+      }).success,
+    ).toBe(false);
+
+    // Capsule + Mono box Yes requires Number of capsules (monoBoxQty)
+    expect(
+      CreateProductBrandInputSchema.safeParse({
+        ...baseCommon,
+        productType: 'Capsule',
+        capsuleSize: 'Size 2',
+        capsuleColor: 'Blue',
+        packingMasterId: '659000000000000000000101',
+        packagingOptions: { ...basePackagingNo, monoBox: true },
+      }).success,
+    ).toBe(false);
 
     // Missing Tablet packingMasterId & tabletShapeMasterId
     expect(

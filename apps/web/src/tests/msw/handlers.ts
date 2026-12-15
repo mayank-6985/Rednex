@@ -771,6 +771,9 @@ export const handlers = [
 
     const order = mockState.orders.find((o) => o.id === String(params.id));
     if (!order) return fail(404, 'NOT_FOUND', 'Order not found.');
+    if (order.status !== 'ACTIVE') {
+      return fail(409, 'CONFLICT', 'Only active orders track stage completion days.');
+    }
 
     const st = mockState.stages.find((s) => s.key === order.stageKey);
     const before = {
@@ -909,9 +912,14 @@ export const handlers = [
       hasLicenceNo: input.hasLicenceNo,
       hasNeutralCode: input.hasNeutralCode,
       market: input.market,
+      mrp: input.market === 'Domestic' ? (input.mrp?.trim() ?? null) : null,
       shelfLifeMonths: input.shelfLifeMonths,
       packagingOptions: {
         ...input.packagingOptions,
+        monoBoxQty:
+          input.productType === 'Capsule' && input.packagingOptions.monoBox
+            ? input.packagingOptions.monoBoxQty
+            : undefined,
         batches: input.packagingOptions.hasBatchNo ? input.packagingOptions.batches : [],
       },
       status: 'active' as const,
@@ -992,9 +1000,14 @@ export const handlers = [
       hasLicenceNo: input.hasLicenceNo,
       hasNeutralCode: input.hasNeutralCode,
       market: input.market,
+      mrp: input.market === 'Domestic' ? (input.mrp?.trim() ?? null) : null,
       shelfLifeMonths: input.shelfLifeMonths,
       packagingOptions: {
         ...input.packagingOptions,
+        monoBoxQty:
+          input.productType === 'Capsule' && input.packagingOptions.monoBox
+            ? input.packagingOptions.monoBoxQty
+            : undefined,
         batches: input.packagingOptions.hasBatchNo ? input.packagingOptions.batches : [],
       },
       version: existing.version + 1,
