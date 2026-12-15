@@ -14,8 +14,9 @@ import {
   X,
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth, usePermission } from '@/features/auth/hooks/useAuth';
+import { useStageOverdueMap } from '@/features/dashboard/hooks/useDashboardSummary';
 import { useStages } from '@/features/workflow/hooks/useStages';
 import { cn, STAGE_COLOR_STYLES } from '@/shared/lib/utils';
 
@@ -48,6 +49,8 @@ const SidebarContent = memo(function SidebarContent({
 }: SidebarContentProps) {
   const { user, can, logoutMutation } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
+  const stageOverdueMap = useStageOverdueMap();
   const canReadDashboard = usePermission(PERMISSIONS.DASHBOARD_READ);
   const canManageWorkflow = usePermission(PERMISSIONS.WORKFLOW_MANAGE);
   const canReadWorkflow = usePermission(PERMISSIONS.WORKFLOW_READ);
@@ -200,31 +203,54 @@ const SidebarContent = memo(function SidebarContent({
                     {group.stages.map((stage) => {
                       const isActive = currentStageParam === stage.key;
                       const dotClass = STAGE_COLOR_STYLES[stage.colorToken].dot;
+                      const overdueCount = stageOverdueMap.get(stage.key)?.overdueCount ?? 0;
+                      const showOverduePill =
+                        !collapsed &&
+                        !stage.isTerminal &&
+                        overdueCount > 0 &&
+                        (can('*') || can(stage.requiredPermission));
                       return (
-                        <NavLink
-                          key={stage.id}
-                          to={stage.sidebarPath}
-                          onClick={onNavigate}
-                          title={collapsed ? `${group.stepNumber}. ${stage.label}` : undefined}
-                          className={cn(
-                            'flex min-h-[44px] items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium transition-all duration-200 ease-out active:scale-[0.985]',
-                            collapsed && 'lg:justify-center lg:gap-1 lg:px-1',
-                            isActive
-                              ? 'bg-surface text-primary shadow-2xs ring-1 ring-primary-border'
-                              : 'text-ink-muted hover:bg-surface/80 hover:text-ink',
+                        <div key={stage.id} className="flex items-center gap-1">
+                          <NavLink
+                            to={stage.sidebarPath}
+                            onClick={onNavigate}
+                            title={collapsed ? `${group.stepNumber}. ${stage.label}` : undefined}
+                            className={cn(
+                              'flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium transition-all duration-200 ease-out active:scale-[0.985]',
+                              collapsed && 'lg:justify-center lg:gap-1 lg:px-1',
+                              isActive
+                                ? 'bg-surface text-primary shadow-2xs ring-1 ring-primary-border'
+                                : 'text-ink-muted hover:bg-surface/80 hover:text-ink',
+                            )}
+                          >
+                            <span className="font-mono text-xs font-semibold text-primary font-tabular">
+                              {group.stepNumber}
+                            </span>{' '}
+                            <span
+                              className={cn('h-2 w-2 rounded-full shrink-0', dotClass)}
+                              aria-hidden="true"
+                            />
+                            <span className={cn('truncate', collapsed && 'lg:sr-only')}>
+                              {stage.label}
+                            </span>
+                          </NavLink>
+                          {showOverduePill && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onNavigate?.();
+                                void navigate(`${stage.sidebarPath}&sla=overdue`);
+                              }}
+                              aria-label={`${stage.label}: ${overdueCount} overdue`}
+                              title={`${overdueCount} overdue in ${stage.label}`}
+                              className="inline-flex min-h-[44px] shrink-0 items-center justify-center px-1 cursor-pointer"
+                            >
+                              <span className="rounded-full border border-danger-border bg-danger-soft px-1.5 py-0.5 font-mono text-[10px] font-bold text-danger font-tabular">
+                                {overdueCount}
+                              </span>
+                            </button>
                           )}
-                        >
-                          <span className="font-mono text-xs font-semibold text-primary font-tabular">
-                            {group.stepNumber}
-                          </span>{' '}
-                          <span
-                            className={cn('h-2 w-2 rounded-full shrink-0', dotClass)}
-                            aria-hidden="true"
-                          />
-                          <span className={cn('truncate', collapsed && 'lg:sr-only')}>
-                            {stage.label}
-                          </span>
-                        </NavLink>
+                        </div>
                       );
                     })}
                   </div>
@@ -234,29 +260,52 @@ const SidebarContent = memo(function SidebarContent({
               const stage = group.stages[0]!;
               const isActive = currentStageParam === stage.key;
               const dotClass = STAGE_COLOR_STYLES[stage.colorToken].dot;
+              const overdueCount = stageOverdueMap.get(stage.key)?.overdueCount ?? 0;
+              const showOverduePill =
+                !collapsed &&
+                !stage.isTerminal &&
+                overdueCount > 0 &&
+                (can('*') || can(stage.requiredPermission));
               return (
-                <NavLink
-                  key={stage.id}
-                  to={stage.sidebarPath}
-                  onClick={onNavigate}
-                  title={collapsed ? `${stage.sequence}. ${stage.label}` : undefined}
-                  className={cn(
-                    'flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 text-sm font-medium transition-all duration-200 ease-out active:scale-[0.985]',
-                    collapsed && 'lg:justify-center lg:gap-1.5 lg:px-1',
-                    isActive
-                      ? 'bg-primary-soft text-primary ring-1 ring-inset ring-primary-border'
-                      : 'text-ink-muted hover:bg-surface-subtle hover:text-ink',
+                <div key={stage.id} className="flex items-center gap-1">
+                  <NavLink
+                    to={stage.sidebarPath}
+                    onClick={onNavigate}
+                    title={collapsed ? `${stage.sequence}. ${stage.label}` : undefined}
+                    className={cn(
+                      'flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 text-sm font-medium transition-all duration-200 ease-out active:scale-[0.985]',
+                      collapsed && 'lg:justify-center lg:gap-1.5 lg:px-1',
+                      isActive
+                        ? 'bg-primary-soft text-primary ring-1 ring-inset ring-primary-border'
+                        : 'text-ink-muted hover:bg-surface-subtle hover:text-ink',
+                    )}
+                  >
+                    <span className="font-mono text-xs font-semibold text-ink-subtle font-tabular w-4 text-center">
+                      {stage.sequence}
+                    </span>{' '}
+                    <span
+                      className={cn('h-2 w-2 rounded-full shrink-0', dotClass)}
+                      aria-hidden="true"
+                    />
+                    <span className={cn('truncate', collapsed && 'lg:sr-only')}>{stage.label}</span>
+                  </NavLink>
+                  {showOverduePill && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onNavigate?.();
+                        void navigate(`${stage.sidebarPath}&sla=overdue`);
+                      }}
+                      aria-label={`${stage.label}: ${overdueCount} overdue`}
+                      title={`${overdueCount} overdue in ${stage.label}`}
+                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center px-1 cursor-pointer"
+                    >
+                      <span className="rounded-full border border-danger-border bg-danger-soft px-1.5 py-0.5 font-mono text-[10px] font-bold text-danger font-tabular">
+                        {overdueCount}
+                      </span>
+                    </button>
                   )}
-                >
-                  <span className="font-mono text-xs font-semibold text-ink-subtle font-tabular w-4 text-center">
-                    {stage.sequence}
-                  </span>{' '}
-                  <span
-                    className={cn('h-2 w-2 rounded-full shrink-0', dotClass)}
-                    aria-hidden="true"
-                  />
-                  <span className={cn('truncate', collapsed && 'lg:sr-only')}>{stage.label}</span>
-                </NavLink>
+                </div>
               );
             })}
           </nav>

@@ -5,16 +5,20 @@ import {
   CreateUserRequestSchema,
   DashboardSummaryQuerySchema,
   LoginRequestSchema,
+  OrdersListQuerySchema,
   PERMISSION_CATALOG,
   PERMISSIONS,
   ReorderStagesInputSchema,
   ToggleStageParallelInputSchema,
+  UpdateOrderStageSlaInputSchema,
   UpdateRoleRequestSchema,
+  UpdateStageTargetDaysInputSchema,
   UpdateUserRequestSchema,
   UpdateUserStatusRequestSchema,
   UserListQuerySchema,
   AuditLogListQuerySchema,
   applyParallelToggle,
+  computeStageSlaStatus,
   hasPermission,
   resolveEffectivePermissions,
   validateAndApplyReorder,
@@ -51,9 +55,54 @@ function generateId(prefix: string): string {
   return `${prefix}${hex}`;
 }
 
+function mapMockOrderDto(
+  order: (typeof mockState.orders)[number],
+  st?: (typeof mockState.stages)[number],
+) {
+  const badges: Array<{
+    label: string;
+    tone: 'primary' | 'info' | 'success' | 'warning' | 'danger' | 'neutral';
+  }> = [];
+  if (order.status === 'CANCELLED') {
+    badges.push({ label: 'Cancelled', tone: 'danger' });
+  } else if (order.status === 'DISPATCHED') {
+    badges.push({ label: 'Dispatched', tone: 'success' });
+  } else {
+    badges.push({ label: st?.label ?? order.stageKey, tone: 'primary' });
+  }
+  if (order.qaStatus === 'PENDING' && order.status !== 'CANCELLED') {
+    badges.push({ label: 'QA Pending', tone: 'warning' });
+  }
+
+  const effectiveDays = order.stageCompletionDays ?? st?.targetDays ?? null;
+  const sla = computeStageSlaStatus(order.stageStartedAt, effectiveDays, order.status);
+
+  return {
+    id: order.id,
+    orderNo: order.orderNo,
+    party: order.party,
+    brand: order.brand,
+    plant: order.plant,
+    stageKey: order.stageKey,
+    stageLabel: order.status === 'CANCELLED' ? 'Cancelled' : (st?.label ?? order.stageKey),
+    stageColorToken: st?.colorToken ?? 'slate',
+    status: order.status,
+    qaStatus: order.qaStatus,
+    orderDate: order.orderDate,
+    stageStartedAt: order.stageStartedAt,
+    stageCompletionDays: effectiveDays,
+    stageDueAt: sla.dueAt,
+    slaState: sla.state,
+    daysRemaining: sla.daysRemaining,
+    overdueDays: sla.overdueDays,
+    slaLabel: sla.badgeLabel,
+    badges,
+  };
+}
+
 function recordAudit(params: {
   actor: { id: string; name: string; email: string };
-  targetResource: 'user' | 'role' | 'stage';
+  targetResource: 'user' | 'role' | 'stage' | 'order' | 'product';
   targetId: string;
   action:
     | 'create'
@@ -62,7 +111,9 @@ function recordAudit(params: {
     | 'password_reset'
     | 'role_update'
     | 'stage_reorder'
-    | 'stage_parallel_toggle';
+    | 'stage_parallel_toggle'
+    | 'stage_target_days_update'
+    | 'order_sla_update';
   summary: string;
   before: Record<string, unknown> | null;
   after: Record<string, unknown> | null;
@@ -241,44 +292,60 @@ export const handlers = [
         );
       })
       .sort((a, b) => b.orderDate.localeCompare(a.orderDate))
-      .map((order) => {
-        const st = stageMap.get(order.stageKey);
-        const badges: Array<{
-          label: string;
-          tone: 'primary' | 'info' | 'success' | 'warning' | 'danger' | 'neutral';
-        }> = [];
-        if (order.status === 'CANCELLED') {
-          badges.push({ label: 'Cancelled', tone: 'danger' });
-        } else if (order.status === 'DISPATCHED') {
-          badges.push({ label: 'Dispatched', tone: 'success' });
-        } else {
-          badges.push({ label: st?.label ?? order.stageKey, tone: 'primary' });
-        }
-        if (order.qaStatus === 'PENDING' && order.status !== 'CANCELLED') {
-          badges.push({ label: 'QA Pending', tone: 'warning' });
-        }
-        return {
-          id: order.id,
-          orderNo: order.orderNo,
-          party: order.party,
-          brand: order.brand,
-          plant: order.plant,
-          stageKey: order.stageKey,
-          stageLabel: order.status === 'CANCELLED' ? 'Cancelled' : (st?.label ?? order.stageKey),
-          stageColorToken: st?.colorToken ?? 'slate',
-          status: order.status,
-          qaStatus: order.qaStatus,
-          orderDate: order.orderDate,
-          badges,
-        };
-      });
+      .map((order) => mapMockOrderDto(order, stageMap.get(order.stageKey)));
+
+    let overdueTotal = 0;
+    let dueSoonTotal = 0;
+    const stageSlaBuckets = new Map<
+      string,
+      { pendingCount: number; overdueCount: number; dueSoonCount: number }
+    >();
+
+    for (const order of scopedOrders) {
+      if (order.status !== 'ACTIVE') continue;
+      const dto = mapMockOrderDto(order, stageMap.get(order.stageKey));
+      const bucket = stageSlaBuckets.get(order.stageKey) ?? {
+        pendingCount: 0,
+        overdueCount: 0,
+        dueSoonCount: 0,
+      };
+      bucket.pendingCount += 1;
+      if (dto.slaState === 'overdue') {
+        bucket.overdueCount += 1;
+        overdueTotal += 1;
+      } else if (dto.slaState === 'due_soon') {
+        bucket.dueSoonCount += 1;
+        dueSoonTotal += 1;
+      }
+      stageSlaBuckets.set(order.stageKey, bucket);
+    }
 
     return HttpResponse.json({
       success: true,
       data: {
-        kpis: { total: scopedOrders.length, active, dispatched, cancelled },
+        kpis: {
+          total: scopedOrders.length,
+          active,
+          dispatched,
+          cancelled,
+          overdue: overdueTotal,
+          dueSoon: dueSoonTotal,
+        },
         stages: orderedStages,
-        pipelineCounts: orderedStages.map((s) => ({ ...s, count: counts.get(s.key) ?? 0 })),
+        pipelineCounts: orderedStages.map((s) => {
+          const bucket = stageSlaBuckets.get(s.key) ?? {
+            pendingCount: 0,
+            overdueCount: 0,
+            dueSoonCount: 0,
+          };
+          return {
+            ...s,
+            count: counts.get(s.key) ?? 0,
+            pendingCount: bucket.pendingCount,
+            overdueCount: bucket.overdueCount,
+            dueSoonCount: bucket.dueSoonCount,
+          };
+        }),
         recentOrders,
         generatedAt: new Date().toISOString(),
       },
@@ -598,6 +665,134 @@ export const handlers = [
       success: true,
       data: filtered.slice(start, start + limit),
       meta: { page, limit, total, totalPages: total === 0 ? 0 : Math.ceil(total / limit) },
+    });
+  }),
+
+  http.patch('/api/stages/:id/target-days', async ({ params, request }) => {
+    const auth = requireAuth(PERMISSIONS.WORKFLOW_MANAGE);
+    if ('error' in auth) return auth.error;
+    const parsed = UpdateStageTargetDaysInputSchema.safeParse(
+      await request.json().catch(() => null),
+    );
+    if (!parsed.success) return fail(400, 'VALIDATION_ERROR', 'Invalid completion days.');
+
+    const stage = mockState.stages.find((s) => s.id === String(params.id));
+    if (!stage) return fail(404, 'NOT_FOUND', 'Stage not found.');
+    if (stage.isTerminal) {
+      return fail(409, 'SYSTEM_ROLE_PROTECTED', 'Terminal stages do not track completion days.');
+    }
+
+    const before = { targetDays: stage.targetDays };
+    stage.targetDays = parsed.data.targetDays;
+    stage.version += 1;
+    recordAudit({
+      actor: auth.actor,
+      targetResource: 'stage',
+      targetId: stage.id,
+      action: 'stage_target_days_update',
+      summary: `Updated ${stage.label} completion days to ${parsed.data.targetDays}`,
+      before,
+      after: { targetDays: stage.targetDays },
+    });
+
+    const sortedStages = [...mockState.stages].sort((a, b) => a.displayOrder - b.displayOrder);
+    return HttpResponse.json({ success: true, data: sortedStages });
+  }),
+
+  http.get('/api/orders', ({ request }) => {
+    const auth = requireAuth();
+    if ('error' in auth) return auth.error;
+    const actorUser = auth.actor;
+    const actorRole = mockState.roles.find((r) => r.id === actorUser.roleId);
+    const perms = resolveEffectivePermissions(
+      actorRole?.permissions ?? [],
+      actorUser.status === 'active',
+    );
+    const canViewOrders =
+      hasPermission(perms, PERMISSIONS.ORDERS_READ) ||
+      hasPermission(perms, PERMISSIONS.DASHBOARD_READ) ||
+      mockState.stages.some((s) => hasPermission(perms, s.requiredPermission));
+    if (!canViewOrders) {
+      return fail(403, 'FORBIDDEN', 'You do not have permission to view orders.');
+    }
+
+    const url = new URL(request.url);
+    const parsed = OrdersListQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+    if (!parsed.success) return fail(400, 'VALIDATION_ERROR', 'Invalid orders query.');
+
+    const { page, limit, plant, stage, sla, search } = parsed.data;
+    const stageMap = new Map(mockState.stages.map((s) => [s.key, s]));
+    const searchLower = search?.toLowerCase();
+
+    const mapped = mockState.orders
+      .filter((order) => {
+        if (plant !== 'All' && order.plant !== plant) return false;
+        if (plant === 'All' && actorUser && actorUser.plantScope !== 'All') {
+          if (order.plant !== actorUser.plantScope) return false;
+        }
+        if (stage && stage !== 'all' && order.stageKey !== stage) return false;
+        if (
+          searchLower &&
+          !order.orderNo.toLowerCase().includes(searchLower) &&
+          !order.party.toLowerCase().includes(searchLower) &&
+          !order.brand.toLowerCase().includes(searchLower)
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .map((order) => mapMockOrderDto(order, stageMap.get(order.stageKey)))
+      .filter((dto) => {
+        if (sla === 'overdue') return dto.slaState === 'overdue';
+        if (sla === 'due_soon') return dto.slaState === 'due_soon';
+        return true;
+      })
+      .sort((a, b) => b.orderDate.localeCompare(a.orderDate));
+
+    const total = mapped.length;
+    const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
+    const start = (page - 1) * limit;
+    return HttpResponse.json({
+      success: true,
+      data: mapped.slice(start, start + limit),
+      meta: { page, limit, total, totalPages },
+    });
+  }),
+
+  http.patch('/api/orders/:id/stage-sla', async ({ params, request }) => {
+    const auth = requireAuth(PERMISSIONS.WORKFLOW_MANAGE);
+    if ('error' in auth) return auth.error;
+    const parsed = UpdateOrderStageSlaInputSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) return fail(400, 'VALIDATION_ERROR', 'Invalid completion days.');
+
+    const order = mockState.orders.find((o) => o.id === String(params.id));
+    if (!order) return fail(404, 'NOT_FOUND', 'Order not found.');
+
+    const st = mockState.stages.find((s) => s.key === order.stageKey);
+    const before = {
+      stageCompletionDays: order.stageCompletionDays ?? st?.targetDays ?? null,
+      stageStartedAt: order.stageStartedAt,
+    };
+    order.stageCompletionDays = parsed.data.stageCompletionDays;
+    if (parsed.data.stageStartedAt) {
+      order.stageStartedAt = parsed.data.stageStartedAt;
+    }
+    recordAudit({
+      actor: auth.actor,
+      targetResource: 'order',
+      targetId: order.id,
+      action: 'order_sla_update',
+      summary: `Updated completion days for ${order.orderNo} to ${parsed.data.stageCompletionDays} days`,
+      before,
+      after: {
+        stageCompletionDays: order.stageCompletionDays,
+        stageStartedAt: order.stageStartedAt,
+      },
+    });
+
+    return HttpResponse.json({
+      success: true,
+      data: mapMockOrderDto(order, st),
     });
   }),
 ];

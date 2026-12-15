@@ -3,7 +3,9 @@ import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from '@tan
 import {
   Activity,
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
+  Clock,
   GitBranch,
   Layers,
   RefreshCw,
@@ -13,7 +15,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { memo, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useDashboardSummary } from '../hooks/useDashboardSummary';
 import { Button } from '@/shared/components/ui/Button';
 import { Badge, Card, Input, Select, Skeleton } from '@/shared/components/ui/primitives';
@@ -50,6 +53,21 @@ const OrderTableRow = memo(function OrderTableRow({ order }: { order: RecentOrde
               {badge.label}
             </Badge>
           ))}
+          {order.slaLabel && order.status === 'ACTIVE' && (
+            <Badge
+              className={
+                BADGE_TONE_STYLES[
+                  order.slaState === 'overdue'
+                    ? 'danger'
+                    : order.slaState === 'due_soon'
+                      ? 'warning'
+                      : 'neutral'
+                ]
+              }
+            >
+              {order.slaLabel}
+            </Badge>
+          )}
         </div>
       </td>
     </tr>
@@ -80,12 +98,29 @@ const OrderMobileCard = memo(function OrderMobileCard({ order }: { order: Recent
             {badge.label}
           </Badge>
         ))}
+        {order.slaLabel && order.status === 'ACTIVE' && (
+          <Badge
+            className={
+              BADGE_TONE_STYLES[
+                order.slaState === 'overdue'
+                  ? 'danger'
+                  : order.slaState === 'due_soon'
+                    ? 'warning'
+                    : 'neutral'
+              ]
+            }
+          >
+            {order.slaLabel}
+          </Badge>
+        )}
       </div>
     </article>
   );
 });
 
 export function DashboardPage() {
+  const { can } = useAuth();
+  const navigate = useNavigate();
   const {
     authLoading,
     canReadDashboard,
@@ -151,9 +186,30 @@ export function DashboardPage() {
         icon: XCircle,
         iconClass: 'bg-danger-soft text-danger',
       },
+      {
+        label: 'Delayed / Overdue',
+        value: data?.kpis.overdue ?? 0,
+        icon: Clock,
+        iconClass:
+          (data?.kpis.overdue ?? 0) > 0
+            ? 'bg-danger-soft text-danger'
+            : 'bg-warning-soft text-warning',
+        subLabel: `${data?.kpis.dueSoon ?? 0} due within 2 days`,
+      },
     ],
     [data?.kpis],
   );
+
+  // Filter deadline alerts so users only see SLA alerts for stages they operate (or Admin sees all).
+  const attentionStages = useMemo(() => {
+    const counts = data?.pipelineCounts ?? [];
+    return counts.filter(
+      (stage) =>
+        !stage.isTerminal &&
+        (stage.overdueCount > 0 || stage.dueSoonCount > 0) &&
+        (can('*') || can(stage.requiredPermission)),
+    );
+  }, [data?.pipelineCounts, can]);
 
   if (authLoading) {
     return (
@@ -234,7 +290,7 @@ export function DashboardPage() {
       </div>
 
       {/* KPI Metrics */}
-      <section aria-label="Order summary metrics" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <section aria-label="Order summary metrics" className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         {kpiCards.map((card) => {
           const Icon = card.icon;
           return (
@@ -255,14 +311,70 @@ export function DashboardPage() {
               {isLoading ? (
                 <Skeleton className="mt-4 h-9 w-16" />
               ) : (
-                <p className="mt-3 font-mono text-3xl font-bold tracking-tight text-ink font-tabular">
-                  {card.value}
-                </p>
+                <>
+                  <p className="mt-3 font-mono text-3xl font-bold tracking-tight text-ink font-tabular">
+                    {card.value}
+                  </p>
+                  {'subLabel' in card && card.subLabel && (
+                    <p className="mt-1 text-[11px] font-medium text-warning">{card.subLabel}</p>
+                  )}
+                </>
               )}
             </Card>
           );
         })}
       </section>
+
+      {!isLoading && attentionStages.length > 0 && (
+        <section aria-label="Process deadlines needing attention">
+          <Card className="border-warning-border bg-warning-soft/35 p-4 sm:p-5">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+                <h2 className="text-sm font-semibold text-ink">
+                  Process deadlines needing attention
+                </h2>
+              </div>
+              <span className="text-xs text-ink-subtle">
+                Overdue &amp; upcoming 2-day warnings for your stages
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {attentionStages.map((stage) => (
+                <button
+                  key={stage.id}
+                  type="button"
+                  onClick={() =>
+                    void navigate(
+                      `${stage.sidebarPath}&sla=${stage.overdueCount > 0 ? 'overdue' : 'due_soon'}`,
+                    )
+                  }
+                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-left transition-all duration-150 hover:border-warning-border hover:shadow-xs cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-ink">{stage.label}</p>
+                    <p className="text-xs text-ink-subtle font-tabular">
+                      Pending {stage.pendingCount}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    {stage.overdueCount > 0 && (
+                      <Badge className={BADGE_TONE_STYLES.danger}>
+                        {stage.overdueCount} overdue
+                      </Badge>
+                    )}
+                    {stage.dueSoonCount > 0 && (
+                      <Badge className={BADGE_TONE_STYLES.warning}>
+                        {stage.dueSoonCount} due soon
+                      </Badge>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </Card>
+        </section>
+      )}
 
       {/* Dynamic Pipeline Section */}
       <section aria-label="Order pipeline stages">
@@ -325,6 +437,21 @@ export function DashboardPage() {
                               <span className="text-xs font-semibold text-ink-muted group-hover:text-primary">
                                 {stage.label}
                               </span>
+                              {!stage.isTerminal &&
+                                (stage.overdueCount > 0 || stage.dueSoonCount > 0) && (
+                                  <div className="mt-1.5 flex flex-wrap gap-1">
+                                    {stage.overdueCount > 0 && (
+                                      <span className="rounded bg-danger-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-danger font-tabular">
+                                        Overdue {stage.overdueCount}
+                                      </span>
+                                    )}
+                                    {stage.dueSoonCount > 0 && (
+                                      <span className="rounded bg-warning-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-warning font-tabular">
+                                        Due {stage.dueSoonCount}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                             </Link>
                           );
                         })}
@@ -356,6 +483,20 @@ export function DashboardPage() {
                     <span className="text-xs font-semibold text-ink-muted group-hover:text-primary">
                       {stage.label}
                     </span>
+                    {!stage.isTerminal && (stage.overdueCount > 0 || stage.dueSoonCount > 0) && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {stage.overdueCount > 0 && (
+                          <span className="rounded bg-danger-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-danger font-tabular">
+                            Overdue {stage.overdueCount}
+                          </span>
+                        )}
+                        {stage.dueSoonCount > 0 && (
+                          <span className="rounded bg-warning-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-warning font-tabular">
+                            Due {stage.dueSoonCount}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </Link>
                 );
               })}

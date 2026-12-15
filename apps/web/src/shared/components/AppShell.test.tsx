@@ -123,6 +123,25 @@ describe('AppShell dynamic process sidebar', () => {
     expect(aside).toHaveClass('lg:w-64');
   });
 
+  it('shows overdue count indicators on permitted process links for Admin and stage users only', async () => {
+    const { unmount } = renderShell();
+    const processNav = await screen.findByRole('navigation', { name: /order process/i });
+    await waitFor(() => {
+      expect(within(processNav).getByLabelText(/artwork.*overdue/i)).toBeInTheDocument();
+      expect(within(processNav).getByLabelText(/dispatch.*overdue/i)).toBeInTheDocument();
+    });
+    unmount();
+
+    // Designer has artwork:read -> sees Artwork overdue indicator, not Dispatch overdue indicator
+    resetMockState('65d000000000000000000004');
+    renderShell();
+    const designerNav = await screen.findByRole('navigation', { name: /order process/i });
+    await waitFor(() => {
+      expect(within(designerNav).getByLabelText(/artwork.*overdue/i)).toBeInTheDocument();
+    });
+    expect(within(designerNav).queryByLabelText(/dispatch.*overdue/i)).not.toBeInTheDocument();
+  });
+
   it('hides restricted process stages and admin links from Daily Reporter users', async () => {
     resetMockState('65d000000000000000000008'); // Daily Reporter QA
     renderShell();

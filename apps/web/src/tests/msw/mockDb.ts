@@ -21,6 +21,14 @@ export interface MockOrderRecord {
   status: OrderStatus;
   qaStatus: QaStatus;
   orderDate: string;
+  stageStartedAt: string;
+  stageCompletionDays: number | null;
+}
+
+function utcDaysAgoIso(days: number): string {
+  const now = new Date();
+  const utc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - days);
+  return new Date(utc).toISOString();
 }
 
 export interface MockUserRecord extends Omit<UserDto, 'roleKey' | 'roleName'> {
@@ -479,6 +487,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'ACTIVE',
     qaStatus: 'PENDING',
     orderDate: '2026-12-01',
+    stageStartedAt: utcDaysAgoIso(9),
+    stageCompletionDays: 7, // Overdue by 2 days
   },
   {
     id: '65c000000000000000000002',
@@ -490,6 +500,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'ACTIVE',
     qaStatus: 'PENDING',
     orderDate: '2026-11-28',
+    stageStartedAt: utcDaysAgoIso(1),
+    stageCompletionDays: 3, // Due in 2 days (normal amber warning)
   },
   {
     id: '65c000000000000000000003',
@@ -501,6 +513,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'ACTIVE',
     qaStatus: 'APPROVED',
     orderDate: '2026-11-25',
+    stageStartedAt: utcDaysAgoIso(2),
+    stageCompletionDays: 5, // Due in 3 days (on_track)
   },
   {
     id: '65c000000000000000000004',
@@ -512,6 +526,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'ACTIVE',
     qaStatus: 'PENDING',
     orderDate: '2026-11-22',
+    stageStartedAt: utcDaysAgoIso(16),
+    stageCompletionDays: 15, // Overdue by 1 day
   },
   {
     id: '65c000000000000000000005',
@@ -523,6 +539,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'ACTIVE',
     qaStatus: 'NOT_APPLICABLE',
     orderDate: '2026-11-20',
+    stageStartedAt: utcDaysAgoIso(7),
+    stageCompletionDays: 7, // Due today (normal amber warning)
   },
   {
     id: '65c000000000000000000006',
@@ -534,6 +552,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'ACTIVE',
     qaStatus: 'APPROVED',
     orderDate: '2026-11-18',
+    stageStartedAt: utcDaysAgoIso(1),
+    stageCompletionDays: 2, // Due in 1 day (warning)
   },
   {
     id: '65c000000000000000000007',
@@ -545,6 +565,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'ACTIVE',
     qaStatus: 'APPROVED',
     orderDate: '2026-11-14',
+    stageStartedAt: utcDaysAgoIso(5),
+    stageCompletionDays: 2, // Overdue by 3 days
   },
   {
     id: '65c000000000000000000008',
@@ -556,6 +578,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'DISPATCHED',
     qaStatus: 'APPROVED',
     orderDate: '2026-11-10',
+    stageStartedAt: utcDaysAgoIso(12),
+    stageCompletionDays: null,
   },
   {
     id: '65c000000000000000000009',
@@ -567,6 +591,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'DISPATCHED',
     qaStatus: 'APPROVED',
     orderDate: '2026-11-06',
+    stageStartedAt: utcDaysAgoIso(15),
+    stageCompletionDays: null,
   },
   {
     id: '65c000000000000000000010',
@@ -578,6 +604,8 @@ const SEED_ORDERS: MockOrderRecord[] = [
     status: 'CANCELLED',
     qaStatus: 'NOT_APPLICABLE',
     orderDate: '2026-10-29',
+    stageStartedAt: utcDaysAgoIso(20),
+    stageCompletionDays: null,
   },
 ];
 

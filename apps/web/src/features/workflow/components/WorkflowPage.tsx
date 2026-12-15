@@ -4,16 +4,23 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  Clock,
   GitBranch,
   GripVertical,
   Lock,
   ShieldAlert,
 } from 'lucide-react';
-import { type DragEvent, Fragment, memo, useCallback, useMemo, useState } from 'react';
+import { type DragEvent, Fragment, memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth, usePermission } from '@/features/auth/hooks/useAuth';
-import { useReorderStages, useStages, useToggleStageParallel } from '../hooks/useStages';
+import {
+  useReorderStages,
+  useStages,
+  useToggleStageParallel,
+  useUpdateStageTargetDays,
+} from '../hooks/useStages';
+import { Button } from '@/shared/components/ui/Button';
 import { Checkbox } from '@/shared/components/ui/Checkbox';
-import { Badge, Card, Skeleton } from '@/shared/components/ui/primitives';
+import { Badge, Card, Input, Skeleton } from '@/shared/components/ui/primitives';
 import { cn, mapErrorMessage, STAGE_COLOR_STYLES } from '@/shared/lib/utils';
 
 interface StageRowProps {
@@ -27,12 +34,14 @@ interface StageRowProps {
   parallelDisabledReason?: string;
   isDropTarget: boolean;
   isBusy: boolean;
+  savingTargetDaysId: string | null;
   onDragStart: (id: string) => void;
   onDragOver: (id: string) => void;
   onDrop: (sourceId: string, targetId: string) => void;
   onDragEnd: () => void;
   onMove: (stageId: string, delta: -1 | 1) => void;
   onToggleParallel: (stageId: string, nextChecked: boolean) => void;
+  onSaveTargetDays: (stageId: string, targetDays: number) => void;
 }
 
 const StageRow = memo(function StageRow({
@@ -45,16 +54,25 @@ const StageRow = memo(function StageRow({
   parallelDisabledReason,
   isDropTarget,
   isBusy,
+  savingTargetDaysId,
   onDragStart,
   onDragOver,
   onDrop,
   onDragEnd,
   onMove,
   onToggleParallel,
+  onSaveTargetDays,
 }: StageRowProps) {
   const isLocked = stage.isSequenceLocked || stage.isTerminal;
   const isDraggable = canManage && !isLocked && !isBusy;
   const tone = STAGE_COLOR_STYLES[stage.colorToken];
+  const [daysDraft, setDaysDraft] = useState(
+    stage.targetDays !== null ? String(stage.targetDays) : '1',
+  );
+
+  useEffect(() => {
+    setDaysDraft(stage.targetDays !== null ? String(stage.targetDays) : '1');
+  }, [stage.targetDays]);
 
   const handleDragStart = (event: DragEvent<HTMLDivElement>) => {
     if (!isDraggable) {
@@ -147,6 +165,42 @@ const StageRow = memo(function StageRow({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
+        {!stage.isTerminal && (
+          <div className="flex items-center gap-1.5">
+            {canManage ? (
+              <>
+                <Clock className="h-3.5 w-3.5 text-ink-subtle" aria-hidden="true" />
+                <Input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={daysDraft}
+                  onChange={(e) => setDaysDraft(e.target.value)}
+                  aria-label={`Completion days for ${stage.label}`}
+                  className="h-9 w-20 px-2.5 text-center font-mono text-xs font-tabular"
+                />
+                <span className="text-xs text-ink-subtle">days</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  aria-label={`Save days for ${stage.label}`}
+                  disabled={isBusy || savingTargetDaysId === stage.id}
+                  onClick={() => onSaveTargetDays(stage.id, Number(daysDraft))}
+                  className="min-h-[36px] px-2.5 text-xs"
+                >
+                  Save
+                </Button>
+              </>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-surface-subtle px-2.5 py-1 text-xs font-medium text-ink-muted ring-1 ring-border-subtle">
+                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                {stage.targetDays ?? 0} {stage.targetDays === 1 ? 'day' : 'days'} (read-only)
+              </span>
+            )}
+          </div>
+        )}
+
         <div className="flex items-center gap-2">
           <Checkbox
             id={`parallel-${stage.key}`}
@@ -201,9 +255,11 @@ export function WorkflowPage() {
   const { stages, stepGroups, isLoading, isError, error } = useStages(canRead || canManage);
   const reorderMutation = useReorderStages();
   const parallelMutation = useToggleStageParallel();
+  const targetDaysMutation = useUpdateStageTargetDays();
 
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const [savingTargetDaysId, setSavingTargetDaysId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null,
   );
@@ -486,12 +542,40 @@ export function WorkflowPage() {
                   parallelDisabledReason={disabledReason}
                   isDropTarget={dropTargetId === stage.id && draggedId !== stage.id}
                   isBusy={parallelMutation.isPending}
+                  savingTargetDaysId={savingTargetDaysId}
                   onDragStart={handleDragStart}
                   onDragOver={handleDragOver}
                   onDrop={handleDrop}
                   onDragEnd={handleDragEnd}
                   onMove={handleMove}
                   onToggleParallel={handleToggleParallel}
+                  onSaveTargetDays={(id, days) => {
+                    if (!Number.isInteger(days) || days < 1 || days > 365) {
+                      setFeedback({
+                        type: 'error',
+                        text: 'Completion days must be a whole number between 1 and 365.',
+                      });
+                      return;
+                    }
+                    setFeedback(null);
+                    setSavingTargetDaysId(id);
+                    targetDaysMutation.mutate(
+                      { stageId: id, targetDays: days },
+                      {
+                        onSuccess: () => {
+                          setSavingTargetDaysId(null);
+                          setFeedback({
+                            type: 'success',
+                            text: `Updated completion days for ${stage.label} to ${days} ${days === 1 ? 'day' : 'days'}.`,
+                          });
+                        },
+                        onError: (err) => {
+                          setSavingTargetDaysId(null);
+                          setFeedback({ type: 'error', text: mapErrorMessage(err) });
+                        },
+                      },
+                    );
+                  }}
                 />
               );
             };

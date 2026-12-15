@@ -8,7 +8,12 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { dashboardQueryKeys } from '@/features/dashboard/hooks/useDashboardSummary';
-import { fetchStages, reorderStages, toggleStageParallel } from '../services/stages.service';
+import {
+  fetchStages,
+  reorderStages,
+  toggleStageParallel,
+  updateStageTargetDays,
+} from '../services/stages.service';
 
 export const stagesQueryKeys = {
   all: ['stages'] as const,
@@ -106,6 +111,19 @@ export function useToggleStageParallel() {
         queryClient.setQueryData(stagesQueryKeys.list(), context.previous);
       }
     },
+    onSuccess: (updatedStages) => {
+      queryClient.setQueryData(stagesQueryKeys.list(), updatedStages);
+      void queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
+    },
+  });
+}
+
+export function useUpdateStageTargetDays() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ stageId, targetDays }: { stageId: string; targetDays: number }) =>
+      updateStageTargetDays(stageId, { targetDays }),
     onSuccess: (updatedStages) => {
       queryClient.setQueryData(stagesQueryKeys.list(), updatedStages);
       void queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });

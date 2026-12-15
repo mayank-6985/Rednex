@@ -207,9 +207,31 @@ describe('WorkflowPage dynamic sequence & parallel locking', () => {
     await waitFor(() => {
       expect(screen.getByText(/view-only access/i)).toBeInTheDocument();
     });
+    expect(
+      screen.queryByRole('spinbutton', { name: /completion days for pis/i }),
+    ).not.toBeInTheDocument();
     expect(screen.getByTestId('stage-row-pis')).toHaveAttribute('draggable', 'false');
     expect(
       screen.getByRole('checkbox', { name: /mark production parallel with previous/i }),
     ).toBeDisabled();
+  });
+
+  it('allows Admin to update stage completion days inline and updates SLA target', async () => {
+    const user = userEvent.setup();
+    renderWorkflowWithSidebar();
+
+    const pisDaysInput = await screen.findByRole('spinbutton', {
+      name: /completion days for pis/i,
+    });
+    expect(pisDaysInput).toHaveValue(7);
+
+    await user.clear(pisDaysInput);
+    await user.type(pisDaysInput, '10');
+    await user.click(screen.getByRole('button', { name: /save days for pis/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/updated completion days for pis/i);
+    });
+    expect(screen.getByRole('spinbutton', { name: /completion days for pis/i })).toHaveValue(10);
   });
 });
