@@ -1,7 +1,6 @@
 import { PERMISSIONS } from '@rednex/contracts';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
-  Activity,
   Boxes,
   ClipboardList,
   GitBranch,
@@ -21,20 +20,11 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth, usePermission } from '@/features/auth/hooks/useAuth';
 import { useStageOverdueMap } from '@/features/dashboard/hooks/useDashboardSummary';
 import { useStages } from '@/features/workflow/hooks/useStages';
+import { BrandLockup, BrandLogoMark } from '@/shared/components/BrandLogo';
 import { cn, STAGE_COLOR_STYLES } from '@/shared/lib/utils';
 
 function BrandMark() {
-  return (
-    <div className="flex items-center gap-2.5">
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-white shadow-xs">
-        <Activity className="h-5 w-5 stroke-[2.25]" aria-hidden="true" />
-      </div>
-      <div className="leading-tight">
-        <p className="text-sm font-bold tracking-tight text-ink">Rednex Pharma</p>
-        <p className="text-[11px] font-medium text-ink-subtle">Operations Control</p>
-      </div>
-    </div>
-  );
+  return <BrandLockup subtitle="Operations Control" />;
 }
 
 interface SidebarContentProps {
@@ -103,11 +93,13 @@ const SidebarContent = memo(function SidebarContent({
     <div className="flex h-full flex-col border-r border-border-subtle bg-surface">
       <div
         className={cn(
-          'flex items-center border-b border-border-subtle py-4 transition-[padding] duration-300',
-          collapsed ? 'justify-center px-2' : 'justify-between px-4',
+          'flex border-b border-border-subtle transition-[padding] duration-300',
+          collapsed
+            ? 'flex-col items-center gap-2 px-2 py-3'
+            : 'items-center justify-between px-4 py-4',
         )}
       >
-        {!collapsed && <BrandMark />}
+        {collapsed ? <BrandLogoMark className="h-9 w-9 rounded-xl" /> : <BrandMark />}
         {showClose ? (
           <DialogPrimitive.Close
             aria-label="Close navigation menu"
@@ -550,7 +542,10 @@ export function AppShell() {
           >
             <Menu className="h-5 w-5" />
           </button>
-          <span className="text-sm font-bold tracking-tight text-ink">Rednex Pharma</span>
+          <div className="flex items-center gap-2">
+            <BrandLogoMark className="h-7 w-7 rounded-lg" />
+            <span className="text-sm font-bold tracking-tight text-ink">Rednex Pharma</span>
+          </div>
           <div className="h-9 w-9" aria-hidden="true" />
         </header>
 

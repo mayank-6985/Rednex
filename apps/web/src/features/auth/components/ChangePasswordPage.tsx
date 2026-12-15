@@ -4,6 +4,7 @@ import { AlertCircle, KeyRound } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
+import { BrandLockup } from '@/shared/components/BrandLogo';
 import { Button } from '@/shared/components/ui/Button';
 import { Card, Input } from '@/shared/components/ui/primitives';
 import { mapErrorMessage } from '@/shared/lib/utils';
@@ -32,6 +33,11 @@ export function ChangePasswordPage() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-canvas px-4 py-12">
       <Card className="w-full max-w-md p-8">
+        <BrandLockup
+          size="md"
+          subtitle="Operations & Dispatch Control"
+          className="mb-6 pb-5 border-b border-border-subtle"
+        />
         <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary-soft text-primary">
           <KeyRound className="h-5 w-5" aria-hidden="true" />
         </div>

@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useAuth, usePermission } from '@/features/auth/hooks/useAuth';
 import { useStages } from '@/features/workflow/hooks/useStages';
+import { BrandLockup } from '@/shared/components/BrandLogo';
 import { Button } from '@/shared/components/ui/Button';
 import {
   Dialog,
@@ -217,6 +218,10 @@ export function OrderDetailPage() {
 
   return (
     <div className="space-y-5">
+      <div className="hidden items-center justify-between border-b border-border-subtle pb-3 print:flex">
+        <BrandLockup size="md" subtitle="Sales Order Summary" />
+        <span className="font-mono text-xs font-semibold text-ink-muted">{order.orderNo}</span>
+      </div>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <Link

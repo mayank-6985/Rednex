@@ -1,9 +1,10 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { type LoginRequest, LoginRequestSchema } from '@rednex/contracts';
-import { Activity, AlertCircle } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
+import { BrandLockup } from '@/shared/components/BrandLogo';
 import { Button } from '@/shared/components/ui/Button';
 import { Card, Input } from '@/shared/components/ui/primitives';
 import { mapErrorMessage } from '@/shared/lib/utils';
@@ -36,15 +37,7 @@ export function LoginPage() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-canvas px-4 py-12">
       <Card className="w-full max-w-md p-8">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary text-white shadow-xs">
-            <Activity className="h-6 w-6 stroke-[2.25]" aria-hidden="true" />
-          </div>
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-ink">Rednex Pharma</h1>
-            <p className="text-xs font-medium text-ink-subtle">Operations &amp; Dispatch Control</p>
-          </div>
-        </div>
+        <BrandLockup size="lg" heading subtitle="Operations & Dispatch Control" />
 
         <p className="mt-6 text-sm text-ink-muted">
           Sign in with your individual account to access assigned plant workflows.
