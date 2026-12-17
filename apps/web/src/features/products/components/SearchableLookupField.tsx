@@ -115,7 +115,7 @@ export function SearchableLookupField({
           id={listboxId}
           role="listbox"
           aria-label={`${label} options`}
-          className="rdx-scroll absolute z-30 mt-1 max-h-56 w-full overflow-y-auto rounded-xl border border-border-subtle bg-surface p-1 shadow-lg"
+          className="snl-scroll absolute z-30 mt-1 max-h-56 w-full overflow-y-auto rounded-xl border border-border-subtle bg-surface p-1 shadow-lg"
         >
           {filteredItems.length === 0 ? (
             <p className="px-3 py-2 text-xs text-ink-subtle">No matching records found.</p>

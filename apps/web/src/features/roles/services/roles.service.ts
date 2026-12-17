@@ -5,7 +5,7 @@ import {
   type RoleDto,
   RoleDtoSchema,
   type UpdateRoleRequest,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { z } from 'zod';
 import { apiRequest } from '@/shared/api/apiClient';
 

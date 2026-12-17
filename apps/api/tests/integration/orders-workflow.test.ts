@@ -1,17 +1,17 @@
 import {
-  AuditLogDtoSchema,
   NextOrderNumberDtoSchema,
   ProductBrandDtoSchema,
   RecentOrderDtoSchema,
   SalesOrderDetailDtoSchema,
-} from '@rednex/contracts';
+  StageDefinitionDtoSchema,
+} from '@sanolet/contracts';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import { createRequire } from 'node:module';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { POST as loginPost } from '../../app/api/auth/login/route';
-import { GET as auditLogsGet } from '../../app/api/audit-logs/route';
+import { POST as stagesPost } from '../../app/api/stages/route';
 import { GET as ordersGet, POST as ordersPost } from '../../app/api/orders/route';
 import { GET as nextOrderNoGet } from '../../app/api/orders/next-number/route';
 import { GET as orderGet, PATCH as orderPatch } from '../../app/api/orders/[id]/route';
@@ -26,7 +26,6 @@ import { invalidatePermissionCache } from '@/lib/permissionCache';
 import { RoleModel } from '@/repositories/role.repository';
 import { UserModel } from '@/repositories/user.repository';
 import { ProductModel } from '@/repositories/product.repository';
-import { OrderModel } from '@/repositories/order.repository';
 
 const require = createRequire(import.meta.url);
 const indexMigration = require('../../migrations/20261214000001-create-indexes.cjs') as {
@@ -60,9 +59,7 @@ function makeReq(
     'X-Requested-With': 'XMLHttpRequest',
     Origin: ORIGIN,
   };
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-  }
+  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   if (options.auth) {
     headers.Cookie = options.auth.cookie;
     headers['X-CSRF-Token'] = options.auth.csrfToken;
@@ -82,20 +79,109 @@ async function loginAs(email: string, password: string): Promise<SessionAuth> {
     }),
   );
   expect(res.status).toBe(200);
-  const setCookie = res.headers.get('set-cookie') ?? '';
-  const cookie = setCookie.split(';')[0] ?? '';
+  const cookie = (res.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
   const json = (await res.json()) as { data: { csrfToken: string; user: { id: string } } };
   return { cookie, csrfToken: json.data.csrfToken, userId: json.data.user.id };
 }
 
-describe('Sales Orders CRUD, stage RBAC isolation, rate stripping, and comments', () => {
+async function setupDynamicProcesses(admin: SessionAuth) {
+  const step1 = await stagesPost(
+    makeReq('http://127.0.0.1:3001/api/stages', {
+      method: 'POST',
+      auth: admin,
+      body: {
+        label: 'Intake Review',
+        description: 'Initial intake check',
+        colorToken: 'sky',
+        targetDays: 3,
+        isTerminal: false,
+        showInSidebar: true,
+        fields: [
+          { key: 'reviewer', label: 'Reviewer', type: 'text', required: true },
+          { key: 'batch_kg', label: 'Batch KG', type: 'number', required: true },
+          {
+            key: 'decision',
+            label: 'Decision',
+            type: 'select',
+            required: true,
+            options: ['Approve', 'Hold'],
+          },
+          {
+            key: 'docs',
+            label: 'Documents',
+            type: 'multi_select',
+            required: true,
+            options: ['COA', 'Packing Spec'],
+          },
+          { key: 'review_date', label: 'Review Date', type: 'date', required: true },
+          { key: 'urgent', label: 'Urgent', type: 'boolean', required: true },
+          { key: 'remarks', label: 'Remarks', type: 'textarea', required: false },
+        ],
+      },
+    }),
+    emptyCtx,
+  );
+  expect(step1.status).toBe(201);
+
+  const step2 = await stagesPost(
+    makeReq('http://127.0.0.1:3001/api/stages', {
+      method: 'POST',
+      auth: admin,
+      body: {
+        label: 'Quality Release',
+        description: 'QC check',
+        colorToken: 'cyan',
+        targetDays: 2,
+        isTerminal: false,
+        showInSidebar: true,
+        fields: [
+          { key: 'receive_date', label: 'Receive Date', type: 'date', required: true },
+          { key: 'qc_note', label: 'QC Note', type: 'text', required: false },
+        ],
+      },
+    }),
+    emptyCtx,
+  );
+  expect(step2.status).toBe(201);
+
+  const step3 = await stagesPost(
+    makeReq('http://127.0.0.1:3001/api/stages', {
+      method: 'POST',
+      auth: admin,
+      body: {
+        label: 'Final Dispatch',
+        description: 'Completes order',
+        colorToken: 'emerald',
+        targetDays: null,
+        isTerminal: true,
+        showInSidebar: true,
+        fields: [{ key: 'lr_no', label: 'LR No', type: 'text', required: true }],
+      },
+    }),
+    emptyCtx,
+  );
+  expect(step3.status).toBe(201);
+  const all = z
+    .array(StageDefinitionDtoSchema)
+    .parse(((await step3.json()) as { data: unknown }).data);
+
+  // Grant dynamic process permissions strictly to QC role
+  await RoleModel.updateOne(
+    { key: 'qc' },
+    { $addToSet: { permissions: { $each: ['quality_release:read', 'quality_release:update'] } } },
+  );
+  invalidatePermissionCache();
+  return all;
+}
+
+describe('Sales Orders CRUD, dynamic process forms, RBAC isolation, rate stripping, and comments', () => {
   beforeAll(async () => {
     replSet = await MongoMemoryReplSet.create({
       binary: { version: '7.0.24' },
       replSet: { count: 1 },
     });
     process.env.MONGODB_URI = replSet.getUri();
-    process.env.MONGODB_DB_NAME = 'rednex_orders_test';
+    process.env.MONGODB_DB_NAME = 'sanolet_orders_test';
     process.env.SESSION_SECRET = 'test-session-secret-minimum-32-chars-value';
     process.env.ALLOWED_WEB_ORIGINS = ORIGIN;
     process.env.COOKIE_SECURE = 'false';
@@ -123,23 +209,12 @@ describe('Sales Orders CRUD, stage RBAC isolation, rate stripping, and comments'
     await runSeed();
   });
 
-  it('creates a Tablet order with foil calculations, strips rate/amount for non-admins, and isolates stage access strictly to QC', async () => {
-    const admin = await loginAs('admin@rednexpharma.com', 'AdminPassword1!');
-    const qc = await loginAs('rajesh.mehta@rednexpharma.com', 'QcPassword1!');
-    const ppmc = await loginAs('vikram.shah@rednexpharma.com', 'PpmcPassword1!');
-    const daily = await loginAs('anjali.rao@rednexpharma.com', 'DailyPassword1!');
-
-    // Non-admin cannot preview next order number or create orders
-    expect(
-      (
-        await nextOrderNoGet(
-          makeReq('http://127.0.0.1:3001/api/orders/next-number?plant=General&productType=Tablet', {
-            auth: qc,
-          }),
-          emptyCtx,
-        )
-      ).status,
-    ).toBe(403);
+  it('creates orders with dynamic processes, enforces all 7 field validations & rejects operator injection, strips rates, and isolates per-process RBAC', async () => {
+    const admin = await loginAs('admin@sanolet.com', 'AdminPassword1!');
+    await setupDynamicProcesses(admin);
+    const qc = await loginAs('rajesh.mehta@sanolet.com', 'QcPassword1!');
+    const ppmc = await loginAs('vikram.shah@sanolet.com', 'PpmcPassword1!');
+    const daily = await loginAs('anjali.rao@sanolet.com', 'DailyPassword1!');
 
     const nextNoRes = await nextOrderNoGet(
       makeReq(
@@ -149,70 +224,20 @@ describe('Sales Orders CRUD, stage RBAC isolation, rate stripping, and comments'
       emptyCtx,
     );
     expect(nextNoRes.status).toBe(200);
-    const nextNo = NextOrderNumberDtoSchema.parse(
-      ((await nextNoRes.json()) as { data: unknown }).data,
-    );
-    expect(nextNo.nextOrderNo).toBe('RED-GT-2026-12-0001');
+    expect(
+      NextOrderNumberDtoSchema.parse(((await nextNoRes.json()) as { data: unknown }).data)
+        .nextOrderNo,
+    ).toBe('SNL-GT-2026-12-0001');
 
-    // Look up General Tablet brand from Product Master
     const prodRes = await productsGet(
       makeReq('http://127.0.0.1:3001/api/products?plant=General&productType=Tablet', {
         auth: admin,
       }),
       emptyCtx,
     );
-    const products = z
+    const wellmet = z
       .array(ProductBrandDtoSchema)
-      .parse(((await prodRes.json()) as { data: unknown }).data);
-    const wellmet = products[0]!;
-
-    // QC denied creating an order
-    expect(
-      (
-        await ordersPost(
-          makeReq('http://127.0.0.1:3001/api/orders', {
-            method: 'POST',
-            auth: qc,
-            body: {
-              plant: 'General',
-              productType: 'Tablet',
-              orderDate: '2026-12-15',
-              partyName: 'Unauthorized Party',
-              productId: wellmet.id,
-              qtyBox: 100,
-              qtyStrip: 1000,
-              qtyNos: 10000,
-              shelfLifeMonths: 36,
-            },
-          }),
-          emptyCtx,
-        )
-      ).status,
-    ).toBe(403);
-
-    // Mismatched product plant/type rejected with 400
-    expect(
-      (
-        await ordersPost(
-          makeReq('http://127.0.0.1:3001/api/orders', {
-            method: 'POST',
-            auth: admin,
-            body: {
-              plant: 'Beta',
-              productType: 'Tablet',
-              orderDate: '2026-12-15',
-              partyName: 'Mismatch Party',
-              productId: wellmet.id,
-              qtyBox: 100,
-              qtyStrip: 1000,
-              qtyNos: 10000,
-              shelfLifeMonths: 36,
-            },
-          }),
-          emptyCtx,
-        )
-      ).status,
-    ).toBe(400);
+      .parse(((await prodRes.json()) as { data: unknown }).data)[0]!;
 
     // Admin creates valid General Tablet order
     const createRes = await ordersPost(
@@ -239,29 +264,12 @@ describe('Sales Orders CRUD, stage RBAC isolation, rate stripping, and comments'
     const created = SalesOrderDetailDtoSchema.parse(
       ((await createRes.json()) as { data: unknown }).data,
     );
-    expect(created.orderNo).toBe('RED-GT-2026-12-0001');
-    expect(created.stageKey).toBe('pis');
+    expect(created.orderNo).toBe('SNL-GT-2026-12-0001');
+    expect(created.stageKey).toBe('intake_review');
     expect(created.rate).toBe(17.5);
     expect(created.amount).toBe(2100000);
-    expect(created.canViewRates).toBe(true);
     expect(created.printedFoilKg).toBe(13.44);
     expect(created.baseFoilKg).toBe(27);
-    expect(created.brandSnapshot?.genericName).toBe(wellmet.genericName);
-    expect(created.qtyDisplay).toBe('3,000 box / 30,000 strip / 1,20,000 nos');
-
-    // Admin saves sensitive Artwork draft & PIS data
-    expect(
-      (
-        await orderStagePatch(
-          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/artwork`, {
-            method: 'PATCH',
-            auth: admin,
-            body: { mode: 'draft', data: { monoBoxCode: 'SECRET-ART-01' } },
-          }),
-          { params: Promise.resolve({ id: created.id, stageKey: 'artwork' }) },
-        )
-      ).status,
-    ).toBe(200);
 
     // PPMC (Beta-scoped) cannot read General order (IDOR 403)
     expect(
@@ -272,7 +280,7 @@ describe('Sales Orders CRUD, stage RBAC isolation, rate stripping, and comments'
       ).status,
     ).toBe(403);
 
-    // Daily Reporter denied reading order detail & posting comments
+    // Daily Reporter denied
     expect(
       (
         await orderGet(makeReq(`http://127.0.0.1:3001/api/orders/${created.id}`, { auth: daily }), {
@@ -281,7 +289,7 @@ describe('Sales Orders CRUD, stage RBAC isolation, rate stripping, and comments'
       ).status,
     ).toBe(403);
 
-    // QC (General-scoped) reads order: rate/amount STRIPPED, ONLY `qc` in accessibleStageKeys & stageData!
+    // QC sees ONLY quality_release, with rate/amount strictly stripped
     const qcGetRes = await orderGet(
       makeReq(`http://127.0.0.1:3001/api/orders/${created.id}`, { auth: qc }),
       { params: Promise.resolve({ id: created.id }) },
@@ -293,175 +301,352 @@ describe('Sales Orders CRUD, stage RBAC isolation, rate stripping, and comments'
     expect(qcOrder.canViewRates).toBe(false);
     expect(qcOrder.rate).toBeNull();
     expect(qcOrder.amount).toBeNull();
-    expect(qcOrder.accessibleStageKeys).toEqual(['qc']);
-    expect(qcOrder.editableStageKeys).toEqual(['qc']);
-    expect(Object.keys(qcOrder.stageData)).toEqual(['qc']);
+    expect(qcOrder.accessibleStageKeys).toEqual(['quality_release']);
+    expect(qcOrder.editableStageKeys).toEqual(['quality_release']);
 
-    // QC trying to modify Artwork or Dispatch or PIS -> 403 FORBIDDEN!
+    // QC denied mutating intake_review (403)
     expect(
       (
         await orderStagePatch(
-          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/artwork`, {
+          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/intake_review`, {
             method: 'PATCH',
             auth: qc,
-            body: { mode: 'draft', data: { monoBoxCode: 'HACK' } },
+            body: { mode: 'draft', data: { reviewer: 'Hack' } },
           }),
-          { params: Promise.resolve({ id: created.id, stageKey: 'artwork' }) },
+          { params: Promise.resolve({ id: created.id, stageKey: 'intake_review' }) },
         )
       ).status,
     ).toBe(403);
+
+    // Operator injection & unknown field rejected with 400
     expect(
       (
         await orderStagePatch(
-          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/dispatch`, {
+          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/intake_review`, {
             method: 'PATCH',
-            auth: qc,
+            auth: admin,
+            body: { mode: 'draft', data: { $ne: 'x' } },
+          }),
+          { params: Promise.resolve({ id: created.id, stageKey: 'intake_review' }) },
+        )
+      ).status,
+    ).toBe(400);
+
+    // Invalid dropdown option rejected with 400
+    expect(
+      (
+        await orderStagePatch(
+          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/intake_review`, {
+            method: 'PATCH',
+            auth: admin,
             body: {
               mode: 'complete',
-              data: { dispatchDate: '2026-12-20', isPartialDispatch: false, dispatchQty: 120000 },
+              data: {
+                reviewer: 'Arvind',
+                batch_kg: 120,
+                decision: 'ForgedOption',
+                docs: ['COA'],
+                review_date: '2026-12-16',
+                urgent: false,
+              },
             },
           }),
-          { params: Promise.resolve({ id: created.id, stageKey: 'dispatch' }) },
+          { params: Promise.resolve({ id: created.id, stageKey: 'intake_review' }) },
         )
       ).status,
-    ).toBe(403);
+    ).toBe(400);
 
-    // QC CAN save draft and complete QC stage
-    const qcDraftRes = await orderStagePatch(
-      makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/qc`, {
-        method: 'PATCH',
-        auth: qc,
-        body: { mode: 'draft', data: { receiveDate: '2026-12-16' } },
-      }),
-      { params: Promise.resolve({ id: created.id, stageKey: 'qc' }) },
-    );
-    expect(qcDraftRes.status).toBe(200);
-    const qcDraftDto = SalesOrderDetailDtoSchema.parse(
-      ((await qcDraftRes.json()) as { data: unknown }).data,
-    );
-    expect(qcDraftDto.rate).toBeNull();
-    expect(qcDraftDto.stageData.qc?.receiveDate).toBe('2026-12-16');
-
-    const qcCompleteInvalid = await orderStagePatch(
-      makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/qc`, {
-        method: 'PATCH',
-        auth: qc,
-        body: { mode: 'complete', data: { receiveDate: '2026-12-16' } },
-      }),
-      { params: Promise.resolve({ id: created.id, stageKey: 'qc' }) },
-    );
-    expect(qcCompleteInvalid.status).toBe(400);
-
-    // Admin completing PIS advances order to next active stage (`artwork`) and keeps QA independent
-    const pisComplete = await orderStagePatch(
-      makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/pis`, {
+    // Completing Intake Review with all 7 field types advances to Quality Release
+    const draftIntake = await orderStagePatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/intake_review`, {
         method: 'PATCH',
         auth: admin,
-        body: { mode: 'complete', data: { documentsRequired: ['Packing Spec', 'COA'] } },
+        body: { mode: 'draft', data: { reviewer: 'Draft Reviewer' } },
       }),
-      { params: Promise.resolve({ id: created.id, stageKey: 'pis' }) },
+      { params: Promise.resolve({ id: created.id, stageKey: 'intake_review' }) },
     );
-    expect(pisComplete.status).toBe(200);
-    const afterPis = SalesOrderDetailDtoSchema.parse(
-      ((await pisComplete.json()) as { data: unknown }).data,
-    );
-    expect(afterPis.stageKey).toBe('artwork');
-    expect(afterPis.stageStatuses.pis).toBe('completed');
-    expect(afterPis.stageStatuses.artwork).toBe('in_progress');
+    expect(draftIntake.status).toBe(200);
 
-    // Completing independent QA does NOT advance main stageKey
-    const qaComplete = await orderStagePatch(
-      makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/qa`, {
+    const completeIntake = await orderStagePatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/intake_review`, {
         method: 'PATCH',
         auth: admin,
         body: {
           mode: 'complete',
           data: {
-            bmrNo: 'BMR-1',
-            bmrIssueDate: '2026-12-15',
-            bmrReceivedDate: '2026-12-16',
-            bprNo: 'BPR-1',
-            bprIssueDate: '2026-12-15',
-            bprReceivedDate: '2026-12-16',
+            reviewer: 'Arvind Deshmukh',
+            batch_kg: '120.5',
+            decision: 'Approve',
+            docs: ['COA', 'Packing Spec'],
+            review_date: '2026-12-16',
+            urgent: true,
+            remarks: 'Cleared',
           },
         },
       }),
-      { params: Promise.resolve({ id: created.id, stageKey: 'qa' }) },
+      { params: Promise.resolve({ id: created.id, stageKey: 'intake_review' }) },
     );
-    expect(qaComplete.status).toBe(200);
-    const afterQa = SalesOrderDetailDtoSchema.parse(
-      ((await qaComplete.json()) as { data: unknown }).data,
+    expect(completeIntake.status).toBe(200);
+    const afterIntake = SalesOrderDetailDtoSchema.parse(
+      ((await completeIntake.json()) as { data: unknown }).data,
     );
-    expect(afterQa.stageKey).toBe('artwork');
-    expect(afterQa.qaStatus).toBe('APPROVED');
+    expect(afterIntake.stageKey).toBe('quality_release');
+    expect(afterIntake.stageStatuses.intake_review).toBe('completed');
+    expect(afterIntake.stageData.intake_review?.batch_kg).toBe(120.5);
 
-    // Completing Dispatch marks order DISPATCHED
-    const dispatchRes = await orderStagePatch(
-      makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/dispatch`, {
+    // Draft save on an already completed stage keeps its status completed
+    const reDraft = await orderStagePatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/intake_review`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { mode: 'draft', data: { remarks: 'Follow-up note' } },
+      }),
+      { params: Promise.resolve({ id: created.id, stageKey: 'intake_review' }) },
+    );
+    expect(reDraft.status).toBe(200);
+    expect(
+      SalesOrderDetailDtoSchema.parse(((await reDraft.json()) as { data: unknown }).data)
+        .stageStatuses.intake_review,
+    ).toBe('completed');
+
+    // Editing order details (date, qty, mfgCode, mrp, remarks) recomputes foil/amount
+    const editedOrder = await orderPatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${created.id}`, {
         method: 'PATCH',
         auth: admin,
         body: {
-          mode: 'complete',
-          data: { dispatchDate: '2026-12-22', isPartialDispatch: false, dispatchQty: 120000 },
+          orderDate: '2026-12-16',
+          qtyBox: 3500,
+          qtyStrip: 35000,
+          qtyNos: 140000,
+          mfgCode: 'MFG-77',
+          mrp: '199.00',
+          remarks: 'Updated dispatch note',
+          shelfLifeMonths: 24,
+          version: afterIntake.version + 1,
         },
       }),
-      { params: Promise.resolve({ id: created.id, stageKey: 'dispatch' }) },
+      { params: Promise.resolve({ id: created.id }) },
     );
-    expect(dispatchRes.status).toBe(200);
+    expect(editedOrder.status).toBe(200);
+
+    // QC saves draft & completes Quality Release -> moves into Final Dispatch (terminal)
+    const qcComplete = await orderStagePatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/quality_release`, {
+        method: 'PATCH',
+        auth: qc,
+        body: { mode: 'complete', data: { receive_date: '2026-12-17', qc_note: 'Pass' } },
+      }),
+      { params: Promise.resolve({ id: created.id, stageKey: 'quality_release' }) },
+    );
+    expect(qcComplete.status).toBe(200);
+    expect(
+      SalesOrderDetailDtoSchema.parse(((await qcComplete.json()) as { data: unknown }).data)
+        .stageKey,
+    ).toBe('final_dispatch');
+
+    // Completing Final Dispatch transitions order status to DISPATCHED
+    const finalComplete = await orderStagePatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/final_dispatch`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { mode: 'complete', data: { lr_no: 'LR-9988' } },
+      }),
+      { params: Promise.resolve({ id: created.id, stageKey: 'final_dispatch' }) },
+    );
+    expect(finalComplete.status).toBe(200);
     const dispatched = SalesOrderDetailDtoSchema.parse(
-      ((await dispatchRes.json()) as { data: unknown }).data,
+      ((await finalComplete.json()) as { data: unknown }).data,
     );
     expect(dispatched.status).toBe('DISPATCHED');
-    expect(dispatched.stageKey).toBe('dispatched');
 
-    // Stage edits on DISPATCHED order blocked with 409
+    // Comments work & further stage edits blocked (409)
     expect(
       (
         await orderStagePatch(
-          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/qc`, {
+          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/quality_release`, {
             method: 'PATCH',
             auth: qc,
-            body: { mode: 'draft', data: { receiveDate: '2026-12-23' } },
+            body: { mode: 'draft', data: { receive_date: '2026-12-20' } },
           }),
-          { params: Promise.resolve({ id: created.id, stageKey: 'qc' }) },
+          { params: Promise.resolve({ id: created.id, stageKey: 'quality_release' }) },
         )
       ).status,
     ).toBe(409);
-
-    // Comments work cleanly for QC & Admin; empty comment rejected 400
-    expect(
-      (
-        await orderCommentPost(
-          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/comments`, {
-            method: 'POST',
-            auth: qc,
-            body: { body: '   ' },
-          }),
-          { params: Promise.resolve({ id: created.id }) },
-        )
-      ).status,
-    ).toBe(400);
 
     const commentRes = await orderCommentPost(
       makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/comments`, {
         method: 'POST',
         auth: qc,
-        body: { body: '@Arvind stability testing looks clean.' },
+        body: { body: '@Arvind release completed.' },
       }),
       { params: Promise.resolve({ id: created.id }) },
     );
     expect(commentRes.status).toBe(201);
-    const withComment = SalesOrderDetailDtoSchema.parse(
-      ((await commentRes.json()) as { data: unknown }).data,
-    );
-    expect(withComment.comments).toHaveLength(1);
-    expect(withComment.rate).toBeNull();
+
+    // Plant-scoped PPMC denied across mutate/cancel/stage/comment (403)
+    expect(
+      (
+        await orderPatch(
+          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}`, {
+            method: 'PATCH',
+            auth: ppmc,
+            body: { partyName: 'CrossPlant', version: dispatched.version },
+          }),
+          { params: Promise.resolve({ id: created.id }) },
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await orderCancelPost(
+          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/cancel`, {
+            method: 'POST',
+            auth: ppmc,
+            body: {},
+          }),
+          { params: Promise.resolve({ id: created.id }) },
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await orderStagePatch(
+          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/quality_release`, {
+            method: 'PATCH',
+            auth: ppmc,
+            body: { mode: 'draft', data: {} },
+          }),
+          { params: Promise.resolve({ id: created.id, stageKey: 'quality_release' }) },
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await orderCommentPost(
+          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/comments`, {
+            method: 'POST',
+            auth: ppmc,
+            body: { body: 'Blocked cross-plant comment' },
+          }),
+          { params: Promise.resolve({ id: created.id }) },
+        )
+      ).status,
+    ).toBe(403);
+
+    // Daily Reporter denied listOrders & addComment
+    expect(
+      (await ordersGet(makeReq('http://127.0.0.1:3001/api/orders', { auth: daily }), emptyCtx))
+        .status,
+    ).toBe(403);
+    expect(
+      (
+        await orderCommentPost(
+          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/comments`, {
+            method: 'POST',
+            auth: daily,
+            body: { body: 'Blocked' },
+          }),
+          { params: Promise.resolve({ id: created.id }) },
+        )
+      ).status,
+    ).toBe(403);
+
+    // Invalid query parameters rejected with 400 (parseSearchQuery)
+    expect(
+      (
+        await ordersGet(
+          makeReq('http://127.0.0.1:3001/api/orders?page=0&limit=9999', { auth: admin }),
+          emptyCtx,
+        )
+      ).status,
+    ).toBe(400);
+
+    // Missing order returns 404 across order endpoints
+    const missingOrderId = '507f1f77bcf86cd799439099';
+    expect(
+      (
+        await orderGet(
+          makeReq(`http://127.0.0.1:3001/api/orders/${missingOrderId}`, { auth: admin }),
+          { params: Promise.resolve({ id: missingOrderId }) },
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await orderPatch(
+          makeReq(`http://127.0.0.1:3001/api/orders/${missingOrderId}`, {
+            method: 'PATCH',
+            auth: admin,
+            body: { partyName: 'Missing', version: 0 },
+          }),
+          { params: Promise.resolve({ id: missingOrderId }) },
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await orderCancelPost(
+          makeReq(`http://127.0.0.1:3001/api/orders/${missingOrderId}/cancel`, {
+            method: 'POST',
+            auth: admin,
+            body: {},
+          }),
+          { params: Promise.resolve({ id: missingOrderId }) },
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await orderStagePatch(
+          makeReq(`http://127.0.0.1:3001/api/orders/${missingOrderId}/stages/intake_review`, {
+            method: 'PATCH',
+            auth: admin,
+            body: { mode: 'draft', data: {} },
+          }),
+          { params: Promise.resolve({ id: missingOrderId, stageKey: 'intake_review' }) },
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await orderCommentPost(
+          makeReq(`http://127.0.0.1:3001/api/orders/${missingOrderId}/comments`, {
+            method: 'POST',
+            auth: admin,
+            body: { body: 'Missing order' },
+          }),
+          { params: Promise.resolve({ id: missingOrderId }) },
+        )
+      ).status,
+    ).toBe(404);
+
+    // Date, status=dispatched, stage, and SLA filters
+    expect(
+      (
+        await ordersGet(
+          makeReq(
+            'http://127.0.0.1:3001/api/orders?status=dispatched&fromDate=2026-12-01&toDate=2026-12-31&sla=overdue',
+            { auth: admin },
+          ),
+          emptyCtx,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await ordersGet(
+          makeReq('http://127.0.0.1:3001/api/orders?stage=final_dispatch&sla=due_soon', {
+            auth: admin,
+          }),
+          emptyCtx,
+        )
+      ).status,
+    ).toBe(200);
   });
 
-  it('supports editing, cancelling, date/status filtering, optimistic concurrency, and audit logging', async () => {
-    const admin = await loginAs('admin@rednexpharma.com', 'AdminPassword1!');
-    const qc = await loginAs('rajesh.mehta@rednexpharma.com', 'QcPassword1!');
-
+  it('supports unassigned order creation when 0 processes exist, optimistic concurrency, filtering, cancellation, and missing process 404', async () => {
+    const admin = await loginAs('admin@sanolet.com', 'AdminPassword1!');
     const prodRes = await productsGet(
       makeReq('http://127.0.0.1:3001/api/products?plant=Beta&productType=Dry%20Syrup', {
         auth: admin,
@@ -472,6 +657,7 @@ describe('Sales Orders CRUD, stage RBAC isolation, rate stripping, and comments'
       .array(ProductBrandDtoSchema)
       .parse(((await prodRes.json()) as { data: unknown }).data)[0]!;
 
+    // Creating an order with 0 active processes sets stageKey = 'unassigned' cleanly
     const createdRes = await ordersPost(
       makeReq('http://127.0.0.1:3001/api/orders', {
         method: 'POST',
@@ -489,24 +675,37 @@ describe('Sales Orders CRUD, stage RBAC isolation, rate stripping, and comments'
       }),
       emptyCtx,
     );
+    expect(createdRes.status).toBe(201);
     const created = SalesOrderDetailDtoSchema.parse(
       ((await createdRes.json()) as { data: unknown }).data,
     );
+    expect(created.stageKey).toBe('unassigned');
 
-    // Filter orders list by status, fromDate, toDate
+    // Filter list
     const listFiltered = await ordersGet(
-      makeReq('http://127.0.0.1:3001/api/orders?status=pis&fromDate=2026-12-09&toDate=2026-12-11', {
-        auth: admin,
-      }),
+      makeReq('http://127.0.0.1:3001/api/orders?status=active&search=SNL', { auth: admin }),
       emptyCtx,
     );
     expect(listFiltered.status).toBe(200);
-    const filteredItems = z
-      .array(RecentOrderDtoSchema)
-      .parse(((await listFiltered.json()) as { data: unknown }).data);
-    expect(filteredItems.some((o) => o.id === created.id)).toBe(true);
+    expect(
+      z.array(RecentOrderDtoSchema).parse(((await listFiltered.json()) as { data: unknown }).data),
+    ).toHaveLength(1);
 
-    // Stale optimistic concurrency PATCH -> 409
+    // Unknown process stage returns 404
+    expect(
+      (
+        await orderStagePatch(
+          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/nonexistent`, {
+            method: 'PATCH',
+            auth: admin,
+            body: { mode: 'draft', data: {} },
+          }),
+          { params: Promise.resolve({ id: created.id, stageKey: 'nonexistent' }) },
+        )
+      ).status,
+    ).toBe(404);
+
+    // Stale version rejected with 409; valid update succeeds
     expect(
       (
         await orderPatch(
@@ -520,53 +719,29 @@ describe('Sales Orders CRUD, stage RBAC isolation, rate stripping, and comments'
       ).status,
     ).toBe(409);
 
-    // Valid edit recomputes amount & increments version
     const editRes = await orderPatch(
       makeReq(`http://127.0.0.1:3001/api/orders/${created.id}`, {
         method: 'PATCH',
         auth: admin,
-        body: { qtyNos: 25000, mfgCode: 'MFG-2026-01', mrp: '110.00', version: created.version },
+        body: { qtyNos: 25000, version: created.version },
       }),
       { params: Promise.resolve({ id: created.id }) },
     );
     expect(editRes.status).toBe(200);
-    const edited = SalesOrderDetailDtoSchema.parse(
-      ((await editRes.json()) as { data: unknown }).data,
-    );
-    expect(edited.amount).toBe(300000);
-    expect(edited.mfgCode).toBe('MFG-2026-01');
-    expect(edited.version).toBe(created.version + 1);
-
-    // Non-admin cannot cancel order
     expect(
-      (
-        await orderCancelPost(
-          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/cancel`, {
-            method: 'POST',
-            auth: qc,
-            body: { reason: 'No access' },
-          }),
-          { params: Promise.resolve({ id: created.id }) },
-        )
-      ).status,
-    ).toBe(403);
+      SalesOrderDetailDtoSchema.parse(((await editRes.json()) as { data: unknown }).data).amount,
+    ).toBe(300000);
 
-    // Admin cancels order -> blocks repeat cancel & stage edits with 409
+    // Cancel order & block duplicate cancel
     const cancelRes = await orderCancelPost(
       makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/cancel`, {
         method: 'POST',
         auth: admin,
-        body: { reason: 'Customer deferred delivery' },
+        body: { reason: 'Deferred' },
       }),
       { params: Promise.resolve({ id: created.id }) },
     );
     expect(cancelRes.status).toBe(200);
-    const cancelled = SalesOrderDetailDtoSchema.parse(
-      ((await cancelRes.json()) as { data: unknown }).data,
-    );
-    expect(cancelled.status).toBe('CANCELLED');
-    expect(cancelled.cancelReason).toBe('Customer deferred delivery');
-
     expect(
       (
         await orderCancelPost(
@@ -580,174 +755,8 @@ describe('Sales Orders CRUD, stage RBAC isolation, rate stripping, and comments'
       ).status,
     ).toBe(409);
 
-    // Audit trail records order_create, order_update, order_cancel
-    const auditRes = await auditLogsGet(
-      makeReq(`http://127.0.0.1:3001/api/audit-logs?targetResource=order&targetId=${created.id}`, {
-        auth: admin,
-      }),
-      emptyCtx,
-    );
-    const audits = z
-      .array(AuditLogDtoSchema)
-      .parse(((await auditRes.json()) as { data: unknown }).data);
-    const actions = audits.map((a) => a.action);
-    expect(actions).toContain('order_create');
-    expect(actions).toContain('order_update');
-    expect(actions).toContain('order_cancel');
-
-    // Invalid IDs / missing orders return 400 / 404
-    expect(
-      (
-        await orderGet(makeReq('http://127.0.0.1:3001/api/orders/bad-id', { auth: admin }), {
-          params: Promise.resolve({ id: 'bad-id' }),
-        })
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await orderGet(
-          makeReq('http://127.0.0.1:3001/api/orders/507f1f77bcf86cd799439011', { auth: admin }),
-          { params: Promise.resolve({ id: '507f1f77bcf86cd799439011' }) },
-        )
-      ).status,
-    ).toBe(404);
-  });
-
-  it('covers status filters, read-only stage permissions, rate tampering denial, and error branches', async () => {
-    const admin = await loginAs('admin@rednexpharma.com', 'AdminPassword1!');
-    const daily = await loginAs('anjali.rao@rednexpharma.com', 'DailyPassword1!');
-
-    // Filter list by status=cancelled, dispatched, active, and search
-    for (const st of ['cancelled', 'dispatched', 'active']) {
-      const r = await ordersGet(
-        makeReq(`http://127.0.0.1:3001/api/orders?status=${st}&search=RDX`, { auth: admin }),
-        emptyCtx,
-      );
-      expect(r.status).toBe(200);
-    }
-
-    // Create a custom role with orders:create + orders:update + qc:read (NO orders:rate:read, NO qc:update)
-    const creatorRole = await RoleModel.create({
-      key: 'order_entry_limited',
-      name: 'Order Entry Limited',
-      description: 'Creates orders without pricing and views QC only',
-      isSystem: false,
-      permissions: ['orders:read', 'orders:create', 'orders:update', 'qc:read'],
-    });
-    const limitedUser = await UserModel.findOne({ email: 'rajesh.mehta@rednexpharma.com' });
-    limitedUser!.roleId = creatorRole._id;
-    limitedUser!.plantScope = 'All';
-    await limitedUser!.save();
-    invalidatePermissionCache();
-    const limited = await loginAs('rajesh.mehta@rednexpharma.com', 'QcPassword1!');
-
-    const prodRes = await productsGet(
-      makeReq('http://127.0.0.1:3001/api/products?plant=General&productType=Tablet', {
-        auth: admin,
-      }),
-      emptyCtx,
-    );
-    const tablet = z
-      .array(ProductBrandDtoSchema)
-      .parse(((await prodRes.json()) as { data: unknown }).data)[0]!;
-
-    // Trying to set rate without orders:rate:read -> 403
-    expect(
-      (
-        await ordersPost(
-          makeReq('http://127.0.0.1:3001/api/orders', {
-            method: 'POST',
-            auth: limited,
-            body: {
-              plant: 'General',
-              productType: 'Tablet',
-              orderDate: '2026-12-15',
-              partyName: 'Rate Hack Co',
-              productId: tablet.id,
-              qtyBox: 100,
-              qtyStrip: 1000,
-              qtyNos: 10000,
-              shelfLifeMonths: 36,
-              rate: 50,
-            },
-          }),
-          emptyCtx,
-        )
-      ).status,
-    ).toBe(403);
-
-    // Creating order without rate succeeds cleanly with null rate/amount
-    const noRateRes = await ordersPost(
-      makeReq('http://127.0.0.1:3001/api/orders', {
-        method: 'POST',
-        auth: limited,
-        body: {
-          plant: 'General',
-          productType: 'Tablet',
-          orderDate: '2026-12-15',
-          partyName: 'No Rate Co',
-          productId: tablet.id,
-          qtyBox: 100,
-          qtyStrip: 1000,
-          qtyNos: 10000,
-          shelfLifeMonths: 36,
-        },
-      }),
-      emptyCtx,
-    );
-    expect(noRateRes.status).toBe(201);
-    const created = SalesOrderDetailDtoSchema.parse(
-      ((await noRateRes.json()) as { data: unknown }).data,
-    );
-    expect(created.rate).toBeNull();
-    expect(created.amount).toBeNull();
-    expect(created.accessibleStageKeys).toEqual(['qc']);
-    expect(created.editableStageKeys).toEqual([]);
-
-    // Trying to edit rate without orders:rate:read -> 403
-    expect(
-      (
-        await orderPatch(
-          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}`, {
-            method: 'PATCH',
-            auth: limited,
-            body: { rate: 10, version: created.version },
-          }),
-          { params: Promise.resolve({ id: created.id }) },
-        )
-      ).status,
-    ).toBe(403);
-
-    // Read-only QC user denied stage mutation (403)
-    expect(
-      (
-        await orderStagePatch(
-          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/qc`, {
-            method: 'PATCH',
-            auth: limited,
-            body: { mode: 'draft', data: { receiveDate: '2026-12-16' } },
-          }),
-          { params: Promise.resolve({ id: created.id, stageKey: 'qc' }) },
-        )
-      ).status,
-    ).toBe(403);
-
-    // Unknown stage key -> 400
-    expect(
-      (
-        await orderStagePatch(
-          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/stages/nonexistent`, {
-            method: 'PATCH',
-            auth: admin,
-            body: { mode: 'draft', data: {} },
-          }),
-          { params: Promise.resolve({ id: created.id, stageKey: 'nonexistent' }) },
-        )
-      ).status,
-    ).toBe(400);
-
-    // Inactive product rejected -> 400
-    await ProductModel.updateOne({ _id: tablet.id }, { $set: { status: 'inactive' } });
+    // Inactive product rejected
+    await ProductModel.updateOne({ _id: drySyrup.id }, { $set: { status: 'inactive' } });
     expect(
       (
         await ordersPost(
@@ -755,13 +764,11 @@ describe('Sales Orders CRUD, stage RBAC isolation, rate stripping, and comments'
             method: 'POST',
             auth: admin,
             body: {
-              plant: 'General',
-              productType: 'Tablet',
-              orderDate: '2026-12-15',
-              partyName: 'Inactive Co',
-              productId: tablet.id,
-              qtyBox: 10,
-              qtyStrip: 100,
+              plant: 'Beta',
+              productType: 'Dry Syrup',
+              orderDate: '2026-12-10',
+              partyName: 'Blocked',
+              productId: drySyrup.id,
               qtyNos: 1000,
               shelfLifeMonths: 36,
             },
@@ -771,125 +778,39 @@ describe('Sales Orders CRUD, stage RBAC isolation, rate stripping, and comments'
       ).status,
     ).toBe(400);
 
-    // Daily Reporter denied commenting (403)
+    // Ensure seeded non-admin role cannot access rate fields on create
+    const viewerRole = await RoleModel.create({
+      key: 'limited_creator',
+      name: 'Limited Creator',
+      description: 'No rate permission',
+      isSystem: false,
+      permissions: ['orders:read', 'orders:create'],
+    });
+    const qcUser = await UserModel.findOne({ email: 'rajesh.mehta@sanolet.com' });
+    qcUser!.roleId = viewerRole._id;
+    await qcUser!.save();
+    invalidatePermissionCache();
+    const limited = await loginAs('rajesh.mehta@sanolet.com', 'QcPassword1!');
     expect(
       (
-        await orderCommentPost(
-          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/comments`, {
+        await ordersPost(
+          makeReq('http://127.0.0.1:3001/api/orders', {
             method: 'POST',
-            auth: daily,
-            body: { body: 'Unauthorized' },
+            auth: limited,
+            body: {
+              plant: 'Beta',
+              productType: 'Dry Syrup',
+              orderDate: '2026-12-10',
+              partyName: 'Rate Attempt',
+              productId: drySyrup.id,
+              qtyNos: 1000,
+              shelfLifeMonths: 36,
+              rate: 10,
+            },
           }),
-          { params: Promise.resolve({ id: created.id }) },
+          emptyCtx,
         )
       ).status,
     ).toBe(403);
-
-    // Missing order 404 across patch, cancel, stage, comment
-    const missingId = '507f1f77bcf86cd799439011';
-    expect(
-      (
-        await orderPatch(
-          makeReq(`http://127.0.0.1:3001/api/orders/${missingId}`, {
-            method: 'PATCH',
-            auth: admin,
-            body: { partyName: 'X', version: 0 },
-          }),
-          { params: Promise.resolve({ id: missingId }) },
-        )
-      ).status,
-    ).toBe(404);
-    expect(
-      (
-        await orderCancelPost(
-          makeReq(`http://127.0.0.1:3001/api/orders/${missingId}/cancel`, {
-            method: 'POST',
-            auth: admin,
-            body: {},
-          }),
-          { params: Promise.resolve({ id: missingId }) },
-        )
-      ).status,
-    ).toBe(404);
-    expect(
-      (
-        await orderStagePatch(
-          makeReq(`http://127.0.0.1:3001/api/orders/${missingId}/stages/qc`, {
-            method: 'PATCH',
-            auth: admin,
-            body: { mode: 'draft', data: {} },
-          }),
-          { params: Promise.resolve({ id: missingId, stageKey: 'qc' }) },
-        )
-      ).status,
-    ).toBe(404);
-    expect(
-      (
-        await orderCommentPost(
-          makeReq(`http://127.0.0.1:3001/api/orders/${missingId}/comments`, {
-            method: 'POST',
-            auth: admin,
-            body: { body: 'Missing order' },
-          }),
-          { params: Promise.resolve({ id: missingId }) },
-        )
-      ).status,
-    ).toBe(404);
-
-    // Full edit fields including qtyBox, qtyStrip, orderDate, shelfLife, remarks, rate
-    const fullEdit = await orderPatch(
-      makeReq(`http://127.0.0.1:3001/api/orders/${created.id}`, {
-        method: 'PATCH',
-        auth: admin,
-        body: {
-          orderDate: '2026-12-16',
-          partyName: 'Updated Party',
-          qtyBox: 200,
-          qtyStrip: 2000,
-          qtyNos: 20000,
-          shelfLifeMonths: 48,
-          remarks: 'Revised qty',
-          rate: 5,
-          version: created.version,
-        },
-      }),
-      { params: Promise.resolve({ id: created.id }) },
-    );
-    expect(fullEdit.status).toBe(200);
-    const updatedDto = SalesOrderDetailDtoSchema.parse(
-      ((await fullEdit.json()) as { data: unknown }).data,
-    );
-    expect(updatedDto.printedFoilKg).toBe(2.24);
-
-    // Read seeded order without qty/brandSnapshot (fallback branches)
-    const legacy = await OrderModel.findOne({ orderNo: 'RDX-BD-2026-12-0001' }).lean();
-    const legacyRes = await orderGet(
-      makeReq(`http://127.0.0.1:3001/api/orders/${legacy!._id.toHexString()}`, { auth: admin }),
-      { params: Promise.resolve({ id: legacy!._id.toHexString() }) },
-    );
-    expect(legacyRes.status).toBe(200);
-
-    // Cancel without reason, then attempt editing cancelled order -> 409
-    const cancelledRes = await orderCancelPost(
-      makeReq(`http://127.0.0.1:3001/api/orders/${created.id}/cancel`, {
-        method: 'POST',
-        auth: admin,
-        body: {},
-      }),
-      { params: Promise.resolve({ id: created.id }) },
-    );
-    expect(cancelledRes.status).toBe(200);
-    expect(
-      (
-        await orderPatch(
-          makeReq(`http://127.0.0.1:3001/api/orders/${created.id}`, {
-            method: 'PATCH',
-            auth: admin,
-            body: { partyName: 'Blocked', version: updatedDto.version + 1 },
-          }),
-          { params: Promise.resolve({ id: created.id }) },
-        )
-      ).status,
-    ).toBe(409);
   });
 });

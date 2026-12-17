@@ -1,17 +1,23 @@
 import {
+  type CreateStageInput,
   type StageDefinitionDto,
+  type UpdateStageInput,
   applyParallelToggle,
   groupStagesByStep,
   type PipelineStepGroup,
   validateAndApplyReorder,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { dashboardQueryKeys } from '@/features/dashboard/hooks/useDashboardSummary';
+import { rolesQueryKeys } from '@/features/roles/hooks/useRoles';
 import {
+  createStage,
+  deleteStage,
   fetchStages,
   reorderStages,
   toggleStageParallel,
+  updateStage,
   updateStageTargetDays,
 } from '../services/stages.service';
 
@@ -28,7 +34,7 @@ export function useStages(enabled = true) {
     staleTime: 60 * 1000,
   });
 
-  // Memoize grouped step structure shared across Sidebar, Dashboard, and Workflow builder.
+  // Memoize grouped step structure shared across Sidebar, Dashboard, and Process Builder.
   const stepGroups = useMemo<PipelineStepGroup[]>(
     () => groupStagesByStep(query.data ?? ([] as StageDefinitionDto[])),
     [query.data],
@@ -39,6 +45,43 @@ export function useStages(enabled = true) {
     stages: query.data ?? [],
     stepGroups,
   };
+}
+
+export function useCreateStage() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: CreateStageInput) => createStage(payload),
+    onSuccess: (updatedStages) => {
+      queryClient.setQueryData(stagesQueryKeys.list(), updatedStages);
+      void queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: rolesQueryKeys.catalog() });
+    },
+  });
+}
+
+export function useUpdateStage() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ stageId, payload }: { stageId: string; payload: UpdateStageInput }) =>
+      updateStage(stageId, payload),
+    onSuccess: (updatedStages) => {
+      queryClient.setQueryData(stagesQueryKeys.list(), updatedStages);
+      void queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: rolesQueryKeys.catalog() });
+    },
+  });
+}
+
+export function useDeleteStage() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (stageId: string) => deleteStage(stageId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: stagesQueryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: rolesQueryKeys.all });
+    },
+  });
 }
 
 export function useReorderStages() {

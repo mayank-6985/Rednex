@@ -1,4 +1,4 @@
-import { ChangePasswordRequestSchema } from '@rednex/contracts';
+import { ChangePasswordRequestSchema } from '@sanolet/contracts';
 import { parseJsonBody } from '@/lib/validation';
 import { jsonOk } from '@/middleware/security';
 import { createPreflightHandler, withAuth } from '@/middleware/withAuth';

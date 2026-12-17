@@ -3,7 +3,7 @@ import {
   type DashboardSummaryDto,
   type DashboardSummaryQuery,
   computeStageSlaStatus,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import type { FilterQuery } from 'mongoose';
 import { escapeRegex } from '@/lib/queryHelpers';
 import { mapOrderDocToDto, type OrderDoc, orderRepository } from '@/repositories/order.repository';

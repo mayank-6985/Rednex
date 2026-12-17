@@ -8,11 +8,10 @@ import {
   UserSortBySchema,
   UserStatusSchema,
   SortOrderSchema,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { auditQueryKeys } from '@/features/audit/hooks/useAuditLogs';
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue';
 import {
   createUser,
@@ -123,7 +122,6 @@ export function useCreateUser() {
     mutationFn: (payload: CreateUserRequest) => createUser(payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: usersQueryKeys.all });
-      void queryClient.invalidateQueries({ queryKey: auditQueryKeys.all });
     },
   });
 }
@@ -135,7 +133,6 @@ export function useUpdateUser() {
       updateUser(userId, payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: usersQueryKeys.all });
-      void queryClient.invalidateQueries({ queryKey: auditQueryKeys.all });
     },
   });
 }
@@ -168,7 +165,6 @@ export function useToggleUserStatus() {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: usersQueryKeys.all });
-      void queryClient.invalidateQueries({ queryKey: auditQueryKeys.all });
     },
   });
 }
@@ -179,7 +175,6 @@ export function useResetUserPassword() {
     mutationFn: (userId: string) => resetUserPassword(userId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: usersQueryKeys.all });
-      void queryClient.invalidateQueries({ queryKey: auditQueryKeys.all });
     },
   });
 }

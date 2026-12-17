@@ -1,4 +1,4 @@
-import { type AuthUserDto, hasPermission, resolveEffectivePermissions } from '@rednex/contracts';
+import { type AuthUserDto, hasPermission, resolveEffectivePermissions } from '@sanolet/contracts';
 import { getEnv } from '@/config/env';
 import { connectToDatabase } from '@/db/connection';
 import { AppError, isDuplicateKeyError, isVersionError } from '@/lib/errors';

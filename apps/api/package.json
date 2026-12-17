@@ -1,5 +1,5 @@
 {
-  "name": "@rednex/api",
+  "name": "@sanolet/api",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -14,7 +14,7 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "@rednex/contracts": "workspace:*",
+    "@sanolet/contracts": "workspace:*",
     "argon2": "^0.41.1",
     "migrate-mongo": "^12.1.2",
     "mongoose": "^8.12.1",

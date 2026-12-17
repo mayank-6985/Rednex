@@ -1,4 +1,4 @@
-import { applyParallelToggle, validateAndApplyReorder } from '@rednex/contracts';
+import { applyParallelToggle, validateAndApplyReorder } from '@sanolet/contracts';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -150,7 +150,7 @@ describe('AppShell dynamic process sidebar', () => {
       expect(screen.getByText('Anjali Rao')).toBeInTheDocument();
     });
     expect(screen.queryByRole('link', { name: /users/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /process workflow/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /process builder/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: /order process/i })).not.toBeInTheDocument();
   });
 });

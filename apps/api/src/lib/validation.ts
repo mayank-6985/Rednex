@@ -1,4 +1,4 @@
-import { ObjectIdStringSchema } from '@rednex/contracts';
+import { ObjectIdStringSchema } from '@sanolet/contracts';
 import { type ZodTypeAny, type z } from 'zod';
 import { AppError } from './errors';
 

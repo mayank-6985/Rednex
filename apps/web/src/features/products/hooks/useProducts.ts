@@ -3,7 +3,7 @@ import {
   type ProductListQuery,
   type ProductStatus,
   type UpdateProductBrandInput,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createProduct,

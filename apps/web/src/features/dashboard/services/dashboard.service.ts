@@ -2,7 +2,7 @@ import {
   type DashboardSummaryDto,
   DashboardSummaryDtoSchema,
   type DashboardSummaryQuery,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { apiRequest } from '@/shared/api/apiClient';
 
 export async function fetchDashboardSummary(

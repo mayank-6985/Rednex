@@ -1,6 +1,13 @@
-import { PERMISSIONS, type StageDefinitionDto, validateAndApplyReorder } from '@rednex/contracts';
+import {
+  type ProcessFieldDefinition,
+  PERMISSIONS,
+  type StageColorToken,
+  type StageDefinitionDto,
+  validateAndApplyReorder,
+} from '@sanolet/contracts';
 import {
   AlertCircle,
+  Archive,
   ArrowDown,
   ArrowRight,
   ArrowUp,
@@ -8,25 +15,39 @@ import {
   GitBranch,
   GripVertical,
   Lock,
+  Pencil,
+  Plus,
+  RotateCcw,
   ShieldAlert,
+  Trash2,
+  Workflow,
 } from 'lucide-react';
 import { type DragEvent, Fragment, memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth, usePermission } from '@/features/auth/hooks/useAuth';
 import {
+  useCreateStage,
+  useDeleteStage,
   useReorderStages,
   useStages,
   useToggleStageParallel,
+  useUpdateStage,
   useUpdateStageTargetDays,
 } from '../hooks/useStages';
 import { Button } from '@/shared/components/ui/Button';
 import { Checkbox } from '@/shared/components/ui/Checkbox';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '@/shared/components/ui/Dialog';
 import { Badge, Card, Input, Skeleton } from '@/shared/components/ui/primitives';
 import { cn, mapErrorMessage, STAGE_COLOR_STYLES } from '@/shared/lib/utils';
+import { ProcessEditorDialog } from './ProcessEditorDialog';
 
 interface StageRowProps {
   stage: StageDefinitionDto;
   index: number;
-  totalCount: number;
   canManage: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
@@ -42,6 +63,9 @@ interface StageRowProps {
   onMove: (stageId: string, delta: -1 | 1) => void;
   onToggleParallel: (stageId: string, nextChecked: boolean) => void;
   onSaveTargetDays: (stageId: string, targetDays: number) => void;
+  onEdit: (stage: StageDefinitionDto) => void;
+  onArchive: (stage: StageDefinitionDto) => void;
+  onDelete: (stage: StageDefinitionDto) => void;
 }
 
 const StageRow = memo(function StageRow({
@@ -62,6 +86,9 @@ const StageRow = memo(function StageRow({
   onMove,
   onToggleParallel,
   onSaveTargetDays,
+  onEdit,
+  onArchive,
+  onDelete,
 }: StageRowProps) {
   const isLocked = stage.isSequenceLocked || stage.isTerminal;
   const isDraggable = canManage && !isLocked && !isBusy;
@@ -98,6 +125,9 @@ const StageRow = memo(function StageRow({
     onDrop(sourceId, stage.id);
   };
 
+  const fieldCount = stage.fields?.length ?? 0;
+  const orderCount = stage.orderCount ?? 0;
+
   return (
     // Keyboard reordering is provided via the adjacent Move Up / Move Down buttons (WCAG AA).
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
@@ -110,7 +140,7 @@ const StageRow = memo(function StageRow({
       onDrop={handleDrop}
       onDragEnd={onDragEnd}
       className={cn(
-        'flex flex-col gap-3 rounded-xl border bg-surface p-3.5 transition-all duration-200 ease-out sm:flex-row sm:items-center sm:justify-between',
+        'flex flex-col gap-3 rounded-xl border bg-surface p-3.5 transition-all duration-200 ease-out xl:flex-row xl:items-center xl:justify-between',
         isDropTarget
           ? 'scale-[1.01] border-primary-accent ring-2 ring-primary-border bg-primary-soft/50 shadow-sm'
           : isLocked && stage.isParallel
@@ -143,8 +173,16 @@ const StageRow = memo(function StageRow({
               aria-hidden="true"
             />
             <p className="text-sm font-semibold text-ink">{stage.label}</p>
+            <Badge className="border-border-subtle bg-surface-subtle text-ink-muted">
+              {fieldCount} {fieldCount === 1 ? 'field' : 'fields'}
+            </Badge>
+            {orderCount > 0 && (
+              <Badge className="border-info-border bg-info-soft text-info">
+                {orderCount} {orderCount === 1 ? 'order' : 'orders'}
+              </Badge>
+            )}
             {stage.isTerminal && (
-              <Badge className="border-emerald-200 bg-emerald-50 text-emerald-800">
+              <Badge className="border-success-border bg-success-soft text-success">
                 Final Stage
               </Badge>
             )}
@@ -156,15 +194,19 @@ const StageRow = memo(function StageRow({
             )}
           </div>
           <p className="mt-0.5 text-xs text-ink-subtle">
-            {stage.targetDays !== null
-              ? `Target SLA: ${stage.targetDays} ${stage.targetDays === 1 ? 'day' : 'days'}`
-              : 'Completion state — stays fixed at end of pipeline'}
-            {index === 0 && !stage.isParallel ? ' · Starting stage' : ''}
+            {stage.description
+              ? stage.description
+              : stage.targetDays !== null
+                ? `Target SLA: ${stage.targetDays} ${stage.targetDays === 1 ? 'day' : 'days'}`
+                : stage.isTerminal
+                  ? 'Completes order — stays fixed at end of pipeline'
+                  : 'No SLA target configured'}
+            {index === 0 && !stage.isParallel ? ' · Starting process' : ''}
           </p>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 xl:justify-end">
         {!stage.isTerminal && (
           <div className="flex items-center gap-1.5">
             {canManage ? (
@@ -224,6 +266,40 @@ const StageRow = memo(function StageRow({
         </div>
 
         <div className="flex items-center gap-1">
+          {canManage && (
+            <>
+              <button
+                type="button"
+                aria-label={`Edit ${stage.label}`}
+                title={`Edit ${stage.label} and fields`}
+                disabled={isBusy}
+                onClick={() => onEdit(stage)}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-muted transition-all duration-150 ease-out hover:border-primary-border hover:bg-primary-soft hover:text-primary active:scale-95 disabled:opacity-35 cursor-pointer"
+              >
+                <Pencil className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Archive ${stage.label}`}
+                title={`Archive ${stage.label}`}
+                disabled={isBusy}
+                onClick={() => onArchive(stage)}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-muted transition-all duration-150 ease-out hover:border-warning-border hover:bg-warning-soft hover:text-warning active:scale-95 disabled:opacity-35 cursor-pointer"
+              >
+                <Archive className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Delete ${stage.label}`}
+                title={`Delete ${stage.label}`}
+                disabled={isBusy}
+                onClick={() => onDelete(stage)}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-border-subtle bg-surface text-danger transition-all duration-150 ease-out hover:border-danger-border hover:bg-danger-soft active:scale-95 disabled:opacity-35 cursor-pointer"
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </>
+          )}
           <button
             type="button"
             aria-label={`Move ${stage.label} up`}
@@ -253,6 +329,9 @@ export function WorkflowPage() {
   const canRead = usePermission(PERMISSIONS.WORKFLOW_READ);
   const canManage = usePermission(PERMISSIONS.WORKFLOW_MANAGE);
   const { stages, stepGroups, isLoading, isError, error } = useStages(canRead || canManage);
+  const createMutation = useCreateStage();
+  const updateMutation = useUpdateStage();
+  const deleteMutation = useDeleteStage();
   const reorderMutation = useReorderStages();
   const parallelMutation = useToggleStageParallel();
   const targetDaysMutation = useUpdateStageTargetDays();
@@ -263,15 +342,34 @@ export function WorkflowPage() {
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null,
   );
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingStage, setEditingStage] = useState<StageDefinitionDto | null>(null);
+  const [editorError, setEditorError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<StageDefinitionDto | null>(null);
 
   const orderedStages = useMemo(
     () => [...stages].sort((a, b) => a.displayOrder - b.displayOrder),
     [stages],
   );
 
+  const activeStages = useMemo(
+    () => orderedStages.filter((stage) => stage.isActive),
+    [orderedStages],
+  );
+
+  const archivedStages = useMemo(
+    () => orderedStages.filter((stage) => !stage.isActive),
+    [orderedStages],
+  );
+
   const indexById = useMemo(
     () => new Map(orderedStages.map((stage, idx) => [stage.id, idx])),
     [orderedStages],
+  );
+
+  const activeIndexById = useMemo(
+    () => new Map(activeStages.map((stage, idx) => [stage.id, idx])),
+    [activeStages],
   );
 
   const commitReorder = useCallback(
@@ -310,7 +408,7 @@ export function WorkflowPage() {
       if (sourceStage.isSequenceLocked || targetStage.isSequenceLocked) {
         setFeedback({
           type: 'error',
-          text: 'Parallel-paired and terminal stages are locked and cannot be reordered.',
+          text: 'Parallel-paired and final stages are locked and cannot be reordered.',
         });
         return;
       }
@@ -328,15 +426,18 @@ export function WorkflowPage() {
 
   const handleMove = useCallback(
     (stageId: string, delta: -1 | 1) => {
-      const idx = indexById.get(stageId);
-      if (idx === undefined) return;
-      const targetIdx = idx + delta;
-      if (targetIdx < 0 || targetIdx >= orderedStages.length) return;
+      const activeIdx = activeIndexById.get(stageId);
+      if (activeIdx === undefined) return;
+      const neighborStage = activeStages[activeIdx + delta];
+      if (!neighborStage) return;
+
+      const sourceIdx = indexById.get(stageId);
+      const targetIdx = indexById.get(neighborStage.id);
+      if (sourceIdx === undefined || targetIdx === undefined) return;
 
       const next = [...orderedStages];
-      const current = next[idx]!;
-      const neighbor = next[targetIdx]!;
-      next[idx] = neighbor;
+      const current = next[sourceIdx]!;
+      next[sourceIdx] = next[targetIdx]!;
       next[targetIdx] = current;
 
       commitReorder(
@@ -344,7 +445,7 @@ export function WorkflowPage() {
         `Moved "${current.label}" — sidebar and dashboard updated.`,
       );
     },
-    [indexById, orderedStages, commitReorder],
+    [activeIndexById, activeStages, indexById, orderedStages, commitReorder],
   );
 
   const handleToggleParallel = useCallback(
@@ -358,8 +459,8 @@ export function WorkflowPage() {
             setFeedback({
               type: 'success',
               text: nextChecked
-                ? `"${stage?.label ?? 'Stage'}" paired in parallel and locked from dragging.`
-                : `"${stage?.label ?? 'Stage'}" unlocked back to sequential order.`,
+                ? `"${stage?.label ?? 'Process'}" paired in parallel and locked from dragging.`
+                : `"${stage?.label ?? 'Process'}" unlocked back to sequential order.`,
             });
           },
           onError: (err) => {
@@ -371,6 +472,118 @@ export function WorkflowPage() {
     [orderedStages, parallelMutation],
   );
 
+  const openCreateDialog = useCallback(() => {
+    setEditingStage(null);
+    setEditorError(null);
+    setEditorOpen(true);
+  }, []);
+
+  const openEditDialog = useCallback((stage: StageDefinitionDto) => {
+    setEditingStage(stage);
+    setEditorError(null);
+    setEditorOpen(true);
+  }, []);
+
+  const handleCreateSubmit = useCallback(
+    (payload: {
+      label: string;
+      description: string;
+      colorToken: StageColorToken;
+      targetDays: number | null;
+      isTerminal: boolean;
+      showInSidebar: boolean;
+      fields: ProcessFieldDefinition[];
+    }) => {
+      setEditorError(null);
+      createMutation.mutate(payload, {
+        onSuccess: () => {
+          setEditorOpen(false);
+          setFeedback({
+            type: 'success',
+            text: `Created process "${payload.label}" — available in sidebar, dashboard, and Users & Roles.`,
+          });
+        },
+        onError: (err) => setEditorError(mapErrorMessage(err)),
+      });
+    },
+    [createMutation],
+  );
+
+  const handleUpdateSubmit = useCallback(
+    (
+      stageId: string,
+      payload: {
+        label: string;
+        description: string;
+        colorToken: StageColorToken;
+        targetDays: number | null;
+        isTerminal: boolean;
+        showInSidebar: boolean;
+        fields: ProcessFieldDefinition[];
+        version: number;
+      },
+    ) => {
+      setEditorError(null);
+      updateMutation.mutate(
+        { stageId, payload },
+        {
+          onSuccess: () => {
+            setEditorOpen(false);
+            setEditingStage(null);
+            setFeedback({
+              type: 'success',
+              text: `Updated process "${payload.label}".`,
+            });
+          },
+          onError: (err) => setEditorError(mapErrorMessage(err)),
+        },
+      );
+    },
+    [updateMutation],
+  );
+
+  const handleArchiveToggle = useCallback(
+    (stage: StageDefinitionDto, nextActive: boolean) => {
+      setFeedback(null);
+      updateMutation.mutate(
+        {
+          stageId: stage.id,
+          payload: { isActive: nextActive, version: stage.version },
+        },
+        {
+          onSuccess: () => {
+            setDeleteTarget(null);
+            setFeedback({
+              type: 'success',
+              text: nextActive
+                ? `Restored process "${stage.label}".`
+                : `Archived process "${stage.label}". Historical order data is preserved.`,
+            });
+          },
+          onError: (err) => {
+            setFeedback({ type: 'error', text: mapErrorMessage(err) });
+          },
+        },
+      );
+    },
+    [updateMutation],
+  );
+
+  const handleConfirmDelete = useCallback(() => {
+    if (!deleteTarget) return;
+    setFeedback(null);
+    deleteMutation.mutate(deleteTarget.id, {
+      onSuccess: () => {
+        const name = deleteTarget.label;
+        setDeleteTarget(null);
+        setFeedback({ type: 'success', text: `Deleted process "${name}".` });
+      },
+      onError: (err) => {
+        setFeedback({ type: 'error', text: mapErrorMessage(err) });
+      },
+    });
+  }, [deleteTarget, deleteMutation]);
+
   const handleDragStart = useCallback((id: string) => setDraggedId(id), []);
   const handleDragOver = useCallback((id: string) => setDropTargetId(id), []);
   const handleDragEnd = useCallback(() => {
@@ -380,7 +593,7 @@ export function WorkflowPage() {
 
   if (authLoading || isLoading) {
     return (
-      <div className="space-y-6" aria-busy="true" aria-label="Loading workflow">
+      <div className="space-y-6" aria-busy="true" aria-label="Loading process builder">
         <Skeleton className="h-9 w-64" />
         <Skeleton className="h-24 w-full rounded-2xl" />
         <Skeleton className="h-64 w-full rounded-2xl" />
@@ -396,7 +609,7 @@ export function WorkflowPage() {
         </div>
         <h1 className="mt-4 text-lg font-semibold text-ink">Access Restricted</h1>
         <p className="mt-1.5 text-sm text-ink-muted">
-          You do not have permission to view process workflow configuration.
+          You do not have permission to view process builder configuration.
         </p>
       </Card>
     );
@@ -410,23 +623,26 @@ export function WorkflowPage() {
     );
   }
 
-  const isSyncing = reorderMutation.isPending || parallelMutation.isPending;
+  const isSyncing =
+    reorderMutation.isPending ||
+    parallelMutation.isPending ||
+    updateMutation.isPending ||
+    deleteMutation.isPending;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink">Process Workflow</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-ink">Process Builder</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Drag sequential stages to reorder the sidebar and dashboard pipeline. Tick{' '}
-            <span className="font-semibold text-ink">Parallel with previous</span> to merge two
-            dependent stages and lock them in place.
+            Create custom processes with your own labels, input types, mandatory rules, and dropdown
+            options, then drag them to arrange the order pipeline.
           </p>
         </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           {isSyncing && (
-            <Badge className="border-primary-border bg-primary-soft text-primary animate-[rdx-enter_150ms_ease-out]">
-              Syncing sequence&hellip;
+            <Badge className="border-primary-border bg-primary-soft text-primary animate-[snl-enter_150ms_ease-out]">
+              Syncing&hellip;
             </Badge>
           )}
           {!canManage && (
@@ -434,61 +650,72 @@ export function WorkflowPage() {
               View-only access
             </Badge>
           )}
+          {canManage && (
+            <Button type="button" onClick={openCreateDialog}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Create Process
+            </Button>
+          )}
         </div>
       </div>
 
       {/* Live Order Stepper Preview */}
-      <Card className="p-5">
-        <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-subtle">
-          Live Order Stepper Preview
-        </p>
-        <ol className="flex flex-wrap items-center gap-2" aria-label="Order process preview">
-          {stepGroups.map((group, groupIdx) => {
-            const isPaired = group.isParallel && group.stages.length > 1;
-            return (
-              <Fragment key={group.parallelGroupId ?? `preview-${group.stepNumber}`}>
-                <li
-                  className={cn(
-                    'flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold',
-                    isPaired
-                      ? 'border border-dashed border-primary-border bg-primary-soft text-primary'
-                      : groupIdx === 0
-                        ? 'bg-primary text-white'
-                        : 'border border-border-subtle bg-surface-subtle text-ink-muted',
-                  )}
-                >
-                  <span
+      {stepGroups.length > 0 && (
+        <Card className="p-5">
+          <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-subtle">
+            Live Order Stepper Preview
+          </p>
+          <ol className="flex flex-wrap items-center gap-2" aria-label="Order process preview">
+            {stepGroups.map((group, groupIdx) => {
+              const isPaired = group.isParallel && group.stages.length > 1;
+              return (
+                <Fragment key={group.parallelGroupId ?? `preview-${group.stepNumber}`}>
+                  <li
                     className={cn(
-                      'inline-flex h-5 w-5 items-center justify-center rounded-full font-mono text-[11px] font-bold font-tabular',
-                      groupIdx === 0 && !isPaired
-                        ? 'bg-white/20 text-white'
-                        : 'bg-surface text-ink ring-1 ring-border-subtle',
+                      'flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold',
+                      isPaired
+                        ? 'border border-dashed border-primary-border bg-primary-soft text-primary'
+                        : groupIdx === 0
+                          ? 'bg-primary text-white'
+                          : 'border border-border-subtle bg-surface-subtle text-ink-muted',
                     )}
                   >
-                    {group.stepNumber}
-                  </span>
-                  {isPaired ? (
-                    <span className="inline-flex items-center gap-1.5">
-                      {group.stages.map((st) => st.label).join(' ∥ ')}
+                    <span
+                      className={cn(
+                        'inline-flex h-5 w-5 items-center justify-center rounded-full font-mono text-[11px] font-bold font-tabular',
+                        groupIdx === 0 && !isPaired
+                          ? 'bg-white/20 text-white'
+                          : 'bg-surface text-ink ring-1 ring-border-subtle',
+                      )}
+                    >
+                      {group.stepNumber}
                     </span>
-                  ) : (
-                    <span>{group.stages[0]?.label}</span>
+                    {isPaired ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        {group.stages.map((st) => st.label).join(' ∥ ')}
+                      </span>
+                    ) : (
+                      <span>{group.stages[0]?.label}</span>
+                    )}
+                  </li>
+                  {groupIdx < stepGroups.length - 1 && (
+                    <ArrowRight
+                      className="h-3.5 w-3.5 shrink-0 text-ink-subtle"
+                      aria-hidden="true"
+                    />
                   )}
-                </li>
-                {groupIdx < stepGroups.length - 1 && (
-                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-ink-subtle" aria-hidden="true" />
-                )}
-              </Fragment>
-            );
-          })}
-        </ol>
-      </Card>
+                </Fragment>
+              );
+            })}
+          </ol>
+        </Card>
+      )}
 
       {feedback && (
         <div
           role={feedback.type === 'error' ? 'alert' : 'status'}
           className={cn(
-            'animate-[rdx-enter_200ms_ease-out] flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
+            'animate-[snl-enter_200ms_ease-out] flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
             feedback.type === 'error'
               ? 'border-danger-border bg-danger-soft text-danger'
               : 'border-primary-border bg-primary-soft text-primary',
@@ -499,109 +726,268 @@ export function WorkflowPage() {
         </div>
       )}
 
-      {/* Stage Sequence Editor */}
+      {/* Active Processes */}
       <Card className="p-4 sm:p-5">
-        <div role="list" aria-label="Order process sequence editor" className="space-y-3">
-          {stepGroups.map((group) => {
-            const isPaired = group.isParallel && group.stages.length > 1;
-            const renderStageRow = (stage: StageDefinitionDto) => {
-              const idx = indexById.get(stage.id) ?? 0;
-              const prev = idx > 0 ? orderedStages[idx - 1] : undefined;
-              const next = idx < orderedStages.length - 1 ? orderedStages[idx + 1] : undefined;
-              const canMoveUp = Boolean(!stage.isSequenceLocked && prev && !prev.isSequenceLocked);
-              const canMoveDown = Boolean(
-                !stage.isSequenceLocked && next && !next.isSequenceLocked,
-              );
+        {activeStages.length === 0 ? (
+          <div className="mx-auto max-w-md py-12 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-soft text-primary">
+              <Workflow className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <h2 className="mt-4 text-base font-semibold text-ink">No processes configured yet</h2>
+            <p className="mt-1.5 text-sm text-ink-muted">
+              Build your manufacturing workflow by creating processes with custom text, number,
+              dropdown, checkbox, date, yes/no, and remarks fields.
+            </p>
+            {canManage && (
+              <Button type="button" className="mt-5" onClick={openCreateDialog}>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Create your first process
+              </Button>
+            )}
+          </div>
+        ) : (
+          <div role="list" aria-label="Order process sequence editor" className="space-y-3">
+            {stepGroups.map((group) => {
+              const isPaired = group.isParallel && group.stages.length > 1;
+              const renderStageRow = (stage: StageDefinitionDto) => {
+                const idx = activeIndexById.get(stage.id) ?? 0;
+                const prev = idx > 0 ? activeStages[idx - 1] : undefined;
+                const next = idx < activeStages.length - 1 ? activeStages[idx + 1] : undefined;
+                const canMoveUp = Boolean(
+                  !stage.isSequenceLocked && prev && !prev.isSequenceLocked,
+                );
+                const canMoveDown = Boolean(
+                  !stage.isSequenceLocked && next && !next.isSequenceLocked,
+                );
 
-              let canToggleParallel = false;
-              let disabledReason: string | undefined;
-              if (stage.isParallel) {
-                canToggleParallel = true;
-              } else if (stage.isTerminal) {
-                disabledReason = 'Final stage cannot be paired in parallel';
-              } else if (idx === 0) {
-                disabledReason = 'The first stage cannot pair with a previous stage';
-              } else if (prev?.isTerminal) {
-                disabledReason = 'Cannot pair with a final stage';
-              } else if (prev?.isParallel) {
-                disabledReason = `"${prev.label}" is already in a parallel pair`;
-              } else {
-                canToggleParallel = true;
+                let canToggleParallel = false;
+                let disabledReason: string | undefined;
+                if (stage.isParallel) {
+                  canToggleParallel = true;
+                } else if (stage.isTerminal) {
+                  disabledReason = 'Final stage cannot be paired in parallel';
+                } else if (idx === 0) {
+                  disabledReason = 'The first process cannot pair with a previous process';
+                } else if (prev?.isTerminal) {
+                  disabledReason = 'Cannot pair with a final stage';
+                } else if (prev?.isParallel) {
+                  disabledReason = `"${prev.label}" is already in a parallel pair`;
+                } else {
+                  canToggleParallel = true;
+                }
+
+                return (
+                  <StageRow
+                    key={stage.id}
+                    stage={stage}
+                    index={idx}
+                    canManage={canManage}
+                    canMoveUp={canMoveUp}
+                    canMoveDown={canMoveDown}
+                    canToggleParallel={canToggleParallel}
+                    parallelDisabledReason={disabledReason}
+                    isDropTarget={dropTargetId === stage.id && draggedId !== stage.id}
+                    isBusy={isSyncing}
+                    savingTargetDaysId={savingTargetDaysId}
+                    onDragStart={handleDragStart}
+                    onDragOver={handleDragOver}
+                    onDrop={handleDrop}
+                    onDragEnd={handleDragEnd}
+                    onMove={handleMove}
+                    onToggleParallel={handleToggleParallel}
+                    onEdit={openEditDialog}
+                    onArchive={(st) => handleArchiveToggle(st, false)}
+                    onDelete={(st) => setDeleteTarget(st)}
+                    onSaveTargetDays={(id, days) => {
+                      if (!Number.isInteger(days) || days < 1 || days > 365) {
+                        setFeedback({
+                          type: 'error',
+                          text: 'Completion days must be a whole number between 1 and 365.',
+                        });
+                        return;
+                      }
+                      setFeedback(null);
+                      setSavingTargetDaysId(id);
+                      targetDaysMutation.mutate(
+                        { stageId: id, targetDays: days },
+                        {
+                          onSuccess: () => {
+                            setSavingTargetDaysId(null);
+                            setFeedback({
+                              type: 'success',
+                              text: `Updated completion days for ${stage.label} to ${days} ${days === 1 ? 'day' : 'days'}.`,
+                            });
+                          },
+                          onError: (err) => {
+                            setSavingTargetDaysId(null);
+                            setFeedback({ type: 'error', text: mapErrorMessage(err) });
+                          },
+                        },
+                      );
+                    }}
+                  />
+                );
+              };
+
+              if (isPaired) {
+                return (
+                  <div
+                    key={group.parallelGroupId ?? `group-${group.stepNumber}`}
+                    className="rounded-2xl border border-dashed border-primary-border bg-primary-soft/45 p-3 space-y-2.5"
+                  >
+                    <div className="flex items-center gap-2 px-1 text-xs font-semibold uppercase tracking-wider text-primary">
+                      <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        Step {group.stepNumber} &middot; Parallel &amp; Dependent (Drag-and-drop
+                        locked)
+                      </span>
+                    </div>
+                    {group.stages.map(renderStageRow)}
+                  </div>
+                );
               }
 
-              return (
-                <StageRow
-                  key={stage.id}
-                  stage={stage}
-                  index={idx}
-                  totalCount={orderedStages.length}
-                  canManage={canManage}
-                  canMoveUp={canMoveUp}
-                  canMoveDown={canMoveDown}
-                  canToggleParallel={canToggleParallel}
-                  parallelDisabledReason={disabledReason}
-                  isDropTarget={dropTargetId === stage.id && draggedId !== stage.id}
-                  isBusy={parallelMutation.isPending}
-                  savingTargetDaysId={savingTargetDaysId}
-                  onDragStart={handleDragStart}
-                  onDragOver={handleDragOver}
-                  onDrop={handleDrop}
-                  onDragEnd={handleDragEnd}
-                  onMove={handleMove}
-                  onToggleParallel={handleToggleParallel}
-                  onSaveTargetDays={(id, days) => {
-                    if (!Number.isInteger(days) || days < 1 || days > 365) {
-                      setFeedback({
-                        type: 'error',
-                        text: 'Completion days must be a whole number between 1 and 365.',
-                      });
-                      return;
-                    }
-                    setFeedback(null);
-                    setSavingTargetDaysId(id);
-                    targetDaysMutation.mutate(
-                      { stageId: id, targetDays: days },
-                      {
-                        onSuccess: () => {
-                          setSavingTargetDaysId(null);
-                          setFeedback({
-                            type: 'success',
-                            text: `Updated completion days for ${stage.label} to ${days} ${days === 1 ? 'day' : 'days'}.`,
-                          });
-                        },
-                        onError: (err) => {
-                          setSavingTargetDaysId(null);
-                          setFeedback({ type: 'error', text: mapErrorMessage(err) });
-                        },
-                      },
-                    );
-                  }}
-                />
-              );
-            };
+              return renderStageRow(group.stages[0]!);
+            })}
+          </div>
+        )}
+      </Card>
 
-            if (isPaired) {
+      {/* Archived Processes */}
+      {archivedStages.length > 0 && (
+        <Card className="p-4 sm:p-5 space-y-3">
+          <div>
+            <h2 className="text-sm font-semibold text-ink">
+              Archived Processes ({archivedStages.length})
+            </h2>
+            <p className="text-xs text-ink-subtle">
+              Hidden from sidebar and new orders, while historical order records remain intact.
+            </p>
+          </div>
+          <div className="space-y-2">
+            {archivedStages.map((stage) => {
+              const orderCount = stage.orderCount ?? 0;
               return (
                 <div
-                  key={group.parallelGroupId ?? `group-${group.stepNumber}`}
-                  className="rounded-2xl border border-dashed border-primary-border bg-primary-soft/45 p-3 space-y-2.5"
+                  key={stage.id}
+                  data-testid={`archived-stage-${stage.key}`}
+                  className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-surface-subtle/60 p-3.5 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <div className="flex items-center gap-2 px-1 text-xs font-semibold uppercase tracking-wider text-primary">
-                    <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>
-                      Step {group.stepNumber} &middot; Parallel &amp; Dependent (Drag-and-drop
-                      locked)
-                    </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={cn(
+                          'h-2.5 w-2.5 rounded-full opacity-60',
+                          STAGE_COLOR_STYLES[stage.colorToken].dot,
+                        )}
+                        aria-hidden="true"
+                      />
+                      <p className="text-sm font-semibold text-ink-muted">{stage.label}</p>
+                      <Badge className="border-border-subtle bg-surface text-ink-subtle">
+                        Archived
+                      </Badge>
+                      {orderCount > 0 && (
+                        <Badge className="border-info-border bg-info-soft text-info">
+                          {orderCount} {orderCount === 1 ? 'order' : 'orders'}
+                        </Badge>
+                      )}
+                    </div>
                   </div>
-                  {group.stages.map(renderStageRow)}
+                  {canManage && (
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={isSyncing}
+                        onClick={() => handleArchiveToggle(stage, true)}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                        Restore
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={isSyncing}
+                        onClick={() => setDeleteTarget(stage)}
+                        className="text-danger hover:bg-danger-soft"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Delete
+                      </Button>
+                    </div>
+                  )}
                 </div>
               );
-            }
+            })}
+          </div>
+        </Card>
+      )}
 
-            return renderStageRow(group.stages[0]!);
-          })}
-        </div>
-      </Card>
+      <ProcessEditorDialog
+        open={editorOpen}
+        onOpenChange={(next) => {
+          setEditorOpen(next);
+          if (!next) setEditorError(null);
+        }}
+        editingStage={editingStage}
+        isSubmitting={createMutation.isPending || updateMutation.isPending}
+        serverError={editorError}
+        onSubmitCreate={handleCreateSubmit}
+        onSubmitUpdate={handleUpdateSubmit}
+      />
+
+      {/* Delete / Archive Guard Dialog */}
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <DialogContent>
+          <DialogTitle>
+            {deleteTarget && (deleteTarget.orderCount ?? 0) > 0
+              ? `Cannot delete "${deleteTarget.label}"`
+              : `Delete "${deleteTarget?.label ?? 'process'}"?`}
+          </DialogTitle>
+          <DialogDescription>
+            {deleteTarget && (deleteTarget.orderCount ?? 0) > 0 ? (
+              <>
+                {deleteTarget.orderCount}{' '}
+                {deleteTarget.orderCount === 1
+                  ? 'existing order references'
+                  : 'existing orders reference'}{' '}
+                this process. To protect historical order records, deleting is blocked. You can
+                archive it instead to hide it from the active pipeline.
+              </>
+            ) : (
+              'No orders reference this process yet. Deleting it will permanently remove its fields and associated role permissions.'
+            )}
+          </DialogDescription>
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            {deleteTarget && (deleteTarget.orderCount ?? 0) > 0 ? (
+              deleteTarget.isActive ? (
+                <Button
+                  type="button"
+                  disabled={updateMutation.isPending}
+                  onClick={() => handleArchiveToggle(deleteTarget, false)}
+                >
+                  <Archive className="h-4 w-4" aria-hidden="true" />
+                  Archive instead
+                </Button>
+              ) : null
+            ) : (
+              <Button
+                type="button"
+                variant="danger"
+                disabled={deleteMutation.isPending}
+                onClick={handleConfirmDelete}
+              >
+                {deleteMutation.isPending ? 'Deleting...' : 'Delete permanently'}
+              </Button>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

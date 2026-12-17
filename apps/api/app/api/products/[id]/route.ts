@@ -1,4 +1,4 @@
-import { PERMISSIONS, UpdateProductBrandInputSchema } from '@rednex/contracts';
+import { PERMISSIONS, UpdateProductBrandInputSchema } from '@sanolet/contracts';
 import { parseJsonBody, parseObjectIdParam } from '@/lib/validation';
 import { jsonOk } from '@/middleware/security';
 import { createPreflightHandler, withAuth } from '@/middleware/withAuth';

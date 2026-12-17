@@ -22,28 +22,11 @@ export const PERMISSIONS = {
   ROLES_MANAGE: 'roles:manage',
   WORKFLOW_READ: 'workflow:read',
   WORKFLOW_MANAGE: 'workflow:manage',
-  AUDIT_READ: 'audit:read',
   ORDERS_READ: 'orders:read',
   ORDERS_CREATE: 'orders:create',
   ORDERS_UPDATE: 'orders:update',
   ORDERS_CANCEL: 'orders:cancel',
   ORDERS_RATE_READ: 'orders:rate:read',
-  PIS_READ: 'pis:read',
-  PIS_UPDATE: 'pis:update',
-  ARTWORK_READ: 'artwork:read',
-  ARTWORK_UPDATE: 'artwork:update',
-  PM_SUPPLY_READ: 'pm_supply:read',
-  PM_SUPPLY_UPDATE: 'pm_supply:update',
-  PRODUCTION_READ: 'production:read',
-  PRODUCTION_UPDATE: 'production:update',
-  QC_READ: 'qc:read',
-  QC_UPDATE: 'qc:update',
-  QA_READ: 'qa:read',
-  QA_UPDATE: 'qa:update',
-  PACKING_READ: 'packing:read',
-  PACKING_UPDATE: 'packing:update',
-  DISPATCH_READ: 'dispatch:read',
-  DISPATCH_UPDATE: 'dispatch:update',
   DAILY_REPORTS_READ: 'daily_reports:read',
   DAILY_REPORTS_CREATE: 'daily_reports:create',
   PRODUCT_MASTER_READ: 'product_master:read',
@@ -57,7 +40,7 @@ export type KnownPermission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
 export const ALL_KNOWN_PERMISSIONS: readonly KnownPermission[] = Object.values(PERMISSIONS);
 
 export interface PermissionCatalogItem {
-  code: KnownPermission;
+  code: string;
   resource: string;
   action: string;
   label: string;
@@ -84,19 +67,13 @@ export const PERMISSION_CATALOG: readonly PermissionCatalogGroup[] = [
         code: PERMISSIONS.WORKFLOW_READ,
         resource: 'workflow',
         action: 'read',
-        label: 'View Process Sequence',
+        label: 'View Process Builder',
       },
       {
         code: PERMISSIONS.WORKFLOW_MANAGE,
         resource: 'workflow',
         action: 'manage',
-        label: 'Reorder & Configure Parallel Steps',
-      },
-      {
-        code: PERMISSIONS.AUDIT_READ,
-        resource: 'audit',
-        action: 'read',
-        label: 'View Audit Trail',
+        label: 'Create, Edit & Configure Processes',
       },
     ],
   },
@@ -170,78 +147,6 @@ export const PERMISSION_CATALOG: readonly PermissionCatalogGroup[] = [
     ],
   },
   {
-    groupKey: 'pipeline',
-    groupLabel: 'Order Process Stages',
-    items: [
-      { code: PERMISSIONS.PIS_READ, resource: 'pis', action: 'read', label: 'View PIS' },
-      { code: PERMISSIONS.PIS_UPDATE, resource: 'pis', action: 'update', label: 'Update PIS' },
-      {
-        code: PERMISSIONS.ARTWORK_READ,
-        resource: 'artwork',
-        action: 'read',
-        label: 'View Artwork',
-      },
-      {
-        code: PERMISSIONS.ARTWORK_UPDATE,
-        resource: 'artwork',
-        action: 'update',
-        label: 'Update Artwork',
-      },
-      {
-        code: PERMISSIONS.PM_SUPPLY_READ,
-        resource: 'pm_supply',
-        action: 'read',
-        label: 'View PM Supply',
-      },
-      {
-        code: PERMISSIONS.PM_SUPPLY_UPDATE,
-        resource: 'pm_supply',
-        action: 'update',
-        label: 'Update PM Supply',
-      },
-      {
-        code: PERMISSIONS.PRODUCTION_READ,
-        resource: 'production',
-        action: 'read',
-        label: 'View Production',
-      },
-      {
-        code: PERMISSIONS.PRODUCTION_UPDATE,
-        resource: 'production',
-        action: 'update',
-        label: 'Update Production',
-      },
-      { code: PERMISSIONS.QC_READ, resource: 'qc', action: 'read', label: 'View QC' },
-      { code: PERMISSIONS.QC_UPDATE, resource: 'qc', action: 'update', label: 'Update QC' },
-      { code: PERMISSIONS.QA_READ, resource: 'qa', action: 'read', label: 'View QA' },
-      { code: PERMISSIONS.QA_UPDATE, resource: 'qa', action: 'update', label: 'Update QA' },
-      {
-        code: PERMISSIONS.PACKING_READ,
-        resource: 'packing',
-        action: 'read',
-        label: 'View Packing',
-      },
-      {
-        code: PERMISSIONS.PACKING_UPDATE,
-        resource: 'packing',
-        action: 'update',
-        label: 'Update Packing',
-      },
-      {
-        code: PERMISSIONS.DISPATCH_READ,
-        resource: 'dispatch',
-        action: 'read',
-        label: 'View Dispatch',
-      },
-      {
-        code: PERMISSIONS.DISPATCH_UPDATE,
-        resource: 'dispatch',
-        action: 'update',
-        label: 'Update Dispatch',
-      },
-    ],
-  },
-  {
     groupKey: 'reporting_masters',
     groupLabel: 'Reporting & Masters',
     items: [
@@ -284,6 +189,65 @@ export const PERMISSION_CATALOG: readonly PermissionCatalogGroup[] = [
     ],
   },
 ];
+
+export function getProcessReadPermission(stageKey: string): string {
+  return `${stageKey.trim().toLowerCase()}:read`;
+}
+
+export function getProcessUpdatePermission(stageKey: string): string {
+  return `${stageKey.trim().toLowerCase()}:update`;
+}
+
+/**
+ * Generates the dynamic "Processes" permission catalog group directly from the
+ * configured `stage_definitions` collection so every client-defined process
+ * supports department-level read/update RBAC without hardcoding stage keys.
+ */
+export function buildProcessPermissionGroup(
+  stages: readonly { key: string; label: string; isActive: boolean }[],
+): PermissionCatalogGroup | null {
+  const active = stages.filter((stage) => stage.isActive);
+  if (active.length === 0) return null;
+
+  const items: PermissionCatalogItem[] = [];
+  for (const stage of active) {
+    const key = stage.key.trim().toLowerCase();
+    items.push(
+      {
+        code: getProcessReadPermission(key),
+        resource: key,
+        action: 'read',
+        label: `View ${stage.label}`,
+      },
+      {
+        code: getProcessUpdatePermission(key),
+        resource: key,
+        action: 'update',
+        label: `Update ${stage.label}`,
+      },
+    );
+  }
+
+  return {
+    groupKey: 'processes',
+    groupLabel: 'Configured Processes',
+    items,
+  };
+}
+
+export function buildFullPermissionCatalog(
+  stages: readonly { key: string; label: string; isActive: boolean }[],
+): PermissionCatalogGroup[] {
+  const processGroup = buildProcessPermissionGroup(stages);
+  if (!processGroup) return [...PERMISSION_CATALOG];
+  return [
+    PERMISSION_CATALOG[0]!,
+    PERMISSION_CATALOG[1]!,
+    PERMISSION_CATALOG[2]!,
+    processGroup,
+    PERMISSION_CATALOG[3]!,
+  ];
+}
 
 export const SYSTEM_ROLE_KEYS = {
   ADMIN: 'admin',

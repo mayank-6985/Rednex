@@ -103,8 +103,8 @@ describe('Product Master module & New Brand form', () => {
     // Searchable Packing lookup shows detail card when selected
     const packingInput = screen.getByLabelText(/packing type & size/i);
     await user.click(packingInput);
-    await user.type(packingInput, 'RENX_2A_044');
-    await user.click(await screen.findByRole('option', { name: /renx_2a_044/i }));
+    await user.type(packingInput, 'SNL_2A_044');
+    await user.click(await screen.findByRole('option', { name: /snl_2a_044/i }));
     expect(screen.getByText(/alu-alu/i)).toBeInTheDocument();
     expect(screen.getByText('136 X 80')).toBeInTheDocument();
     expect(screen.getByText('29.4')).toBeInTheDocument();
@@ -171,7 +171,7 @@ describe('Product Master module & New Brand form', () => {
 
     await user.selectOptions(screen.getByLabelText(/type of cap/i), 'Plastic');
     await user.selectOptions(screen.getByLabelText(/plain or printed/i), 'Printed');
-    await user.type(screen.getByLabelText(/remark for printed/i), 'Rednex Logo');
+    await user.type(screen.getByLabelText(/remark for printed/i), 'Sanolet Logo');
     await user.selectOptions(screen.getByLabelText(/diameter of cap/i), '28');
 
     await user.type(screen.getByLabelText(/length \(mm\)/i), '95');
@@ -182,7 +182,7 @@ describe('Product Master module & New Brand form', () => {
 
     const mfgInput = screen.getByLabelText(/manufactured by/i);
     await user.click(mfgInput);
-    await user.click(await screen.findByRole('option', { name: /rednex.*g\/28\/1888/i }));
+    await user.click(await screen.findByRole('option', { name: /sanolet.*g\/28\/1888/i }));
     await user.click(
       within(screen.getByRole('group', { name: /licence no/i })).getByRole('radio', {
         name: /no/i,

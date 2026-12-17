@@ -25,7 +25,7 @@ async function main() {
   });
 
   const uri = replSet.getUri();
-  const dbName = 'rednex_e2e';
+  const dbName = 'sanolet_e2e';
   const envVars: NodeJS.ProcessEnv = {
     ...process.env,
     MONGODB_URI: uri,

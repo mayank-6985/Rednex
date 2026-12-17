@@ -28,7 +28,7 @@ describe('API security, crypto, env, and permission cache unit tests', () => {
   it('validates env variables strictly and rejects short session secret', () => {
     const valid = parseEnv({
       MONGODB_URI: 'mongodb://127.0.0.1:27017/?replicaSet=rs0',
-      MONGODB_DB_NAME: 'rednex_test',
+      MONGODB_DB_NAME: 'sanolet_test',
       SESSION_SECRET: 'a-very-long-32-character-plus-secret-key',
       ALLOWED_WEB_ORIGINS: 'http://127.0.0.1:5173,http://localhost:5173',
       COOKIE_SECURE: 'false',
@@ -92,10 +92,10 @@ describe('API security, crypto, env, and permission cache unit tests', () => {
     expect(getCachedRolePermissions('role-1', 12_000)).toBeNull();
 
     setCachedRolePermissions('role-2', ['users:read'], 10_000, 1_000);
-    setCachedRolePermissions('role-3', ['audit:read'], 10_000, 1_000);
+    setCachedRolePermissions('role-3', ['workflow:manage'], 10_000, 1_000);
     invalidatePermissionCache('role-2');
     expect(getCachedRolePermissions('role-2', 2_000)).toBeNull();
-    expect(getCachedRolePermissions('role-3', 2_000)).toEqual(['audit:read']);
+    expect(getCachedRolePermissions('role-3', 2_000)).toEqual(['workflow:manage']);
     invalidatePermissionCache();
     expect(getCachedRolePermissions('role-3', 2_000)).toBeNull();
   });
@@ -105,7 +105,7 @@ describe('API security, crypto, env, and permission cache unit tests', () => {
   });
 
   it('tracks login rate limit per key and allows reset', () => {
-    const key = '127.0.0.1:test@rednex.io';
+    const key = '127.0.0.1:test@sanolet.com';
     resetLoginRateLimit(key);
     for (let i = 0; i < 5; i += 1) {
       expect(checkLoginRateLimit(key, 1_000 + i).allowed).toBe(true);
@@ -152,9 +152,9 @@ describe('API security, crypto, env, and permission cache unit tests', () => {
     expect(verifyMutationSecurity(noHeaders, allowed, null).ok).toBe(false);
 
     expect(isOriginAllowed(null, allowed)).toBe(false);
-    expect(parseCookieHeader(null, 'rdx_session')).toBeNull();
-    expect(parseCookieHeader('other=1; rdx_session=abc%20123', 'rdx_session')).toBe('abc 123');
-    expect(parseCookieHeader('other=1', 'rdx_session')).toBeNull();
+    expect(parseCookieHeader(null, 'snl_session')).toBeNull();
+    expect(parseCookieHeader('other=1; snl_session=abc%20123', 'snl_session')).toBe('abc 123');
+    expect(parseCookieHeader('other=1', 'snl_session')).toBeNull();
     expect(serializeSessionCookie('tok', 3600, true)).toContain('Secure');
     expect(serializeSessionCookie('tok', 3600, true, 'none')).toContain('SameSite=None');
     expect(clearSessionCookie(false)).toContain('Max-Age=0');

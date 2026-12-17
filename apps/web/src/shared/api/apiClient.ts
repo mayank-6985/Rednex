@@ -3,7 +3,7 @@ import {
   ApiErrorEnvelopeSchema,
   type PaginationMeta,
   createSuccessEnvelopeSchema,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import type { z } from 'zod';
 
 export class ApiError extends Error {

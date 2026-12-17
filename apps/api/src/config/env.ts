@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 const EnvSchema = z.object({
   MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
-  MONGODB_DB_NAME: z.string().min(1).default('rednex'),
+  MONGODB_DB_NAME: z.string().min(1).default('sanolet'),
   SESSION_SECRET: z.string().min(32, 'SESSION_SECRET must be at least 32 characters'),
   ALLOWED_WEB_ORIGINS: z
     .string()

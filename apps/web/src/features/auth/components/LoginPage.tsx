@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { type LoginRequest, LoginRequestSchema } from '@rednex/contracts';
+import { type LoginRequest, LoginRequestSchema } from '@sanolet/contracts';
 import { AlertCircle } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { useNavigate } from 'react-router-dom';
@@ -66,7 +66,7 @@ export function LoginPage() {
               id="login-email"
               type="email"
               autoComplete="email"
-              placeholder="name@rednexpharma.com"
+              placeholder="name@sanolet.com"
               aria-invalid={Boolean(errors.email)}
               {...register('email')}
             />

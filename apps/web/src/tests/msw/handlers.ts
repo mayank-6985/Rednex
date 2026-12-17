@@ -1,19 +1,17 @@
 import {
-  type AuditAction,
   AddOrderCommentInputSchema,
   type ApiErrorCode,
   CancelSalesOrderInputSchema,
   ChangePasswordRequestSchema,
   CreateRoleRequestSchema,
   CreateSalesOrderInputSchema,
+  CreateStageInputSchema,
   CreateUserRequestSchema,
   DashboardSummaryQuerySchema,
   LoginRequestSchema,
   NextOrderNumberQuerySchema,
-  ORDER_STAGE_KEYS,
   type OrderBrandSnapshot,
   OrdersListQuerySchema,
-  PERMISSION_CATALOG,
   PERMISSIONS,
   ReorderStagesInputSchema,
   type StageStatusValue,
@@ -22,30 +20,32 @@ import {
   UpdateOrderStageSlaInputSchema,
   UpdateRoleRequestSchema,
   UpdateSalesOrderInputSchema,
+  UpdateStageInputSchema,
   UpdateStageTargetDaysInputSchema,
   UpdateUserRequestSchema,
   UpdateUserStatusRequestSchema,
   UserListQuerySchema,
-  AuditLogListQuerySchema,
   applyParallelToggle,
+  buildFullPermissionCatalog,
   calculateRequiredFoils,
   computeStageSlaStatus,
   formatNextOrderNumber,
   formatOrderQtyDisplay,
   generateOrderNumberPrefix,
-  getStageReadPermission,
-  getStageUpdatePermission,
+  getProcessReadPermission,
+  getProcessUpdatePermission,
   hasPermission,
   isBoxStripProductType,
-  isEditableOrderStageKey,
+  normalizeStageSequences,
   resolveEffectivePermissions,
+  slugifyProcessKey,
   CreateProductBrandInputSchema,
   ProductListQuerySchema,
   UpdateProductBrandInputSchema,
   UpdateProductStatusInputSchema,
   validateAndApplyReorder,
-  validateStageUpdatePayload,
-} from '@rednex/contracts';
+  validateDynamicStageData,
+} from '@sanolet/contracts';
 import { http, HttpResponse } from 'msw';
 import { getActiveUserRecord, mockState, toAuthUserDto, toUserDto } from './mockDb';
 
@@ -152,25 +152,37 @@ function mapMockOrderDetailDto(
   const accessibleStageKeys: string[] = [];
   const editableStageKeys: string[] = [];
   const stageData: Record<string, Record<string, unknown>> = {};
-  for (const key of ORDER_STAGE_KEYS) {
-    const readPerm = getStageReadPermission(key);
-    const updatePerm = getStageUpdatePermission(key);
-    const canRead = Boolean(readPerm && hasPermission(perms, readPerm));
-    const canUpdate = Boolean(updatePerm && hasPermission(perms, updatePerm));
+  const stageStatuses: Record<string, StageStatusValue> = {};
+
+  const orderedStages = [...mockState.stages].sort((a, b) => a.displayOrder - b.displayOrder);
+  const activeSet = new Set(orderedStages.filter((s) => s.isActive).map((s) => s.key));
+  const stageKeys = orderedStages.map((s) => s.key);
+  const seenKeys = new Set(stageKeys);
+  for (const key of Object.keys(order.stageData ?? {})) {
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      stageKeys.push(key);
+    }
+  }
+  for (const key of Object.keys(order.stageStatuses ?? {})) {
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      stageKeys.push(key);
+    }
+  }
+
+  for (const key of stageKeys) {
+    const canRead = hasPermission(perms, getProcessReadPermission(key));
+    const canUpdate = hasPermission(perms, getProcessUpdatePermission(key));
     if (canRead || canUpdate) {
       accessibleStageKeys.push(key);
       stageData[key] = order.stageData?.[key] ?? {};
     }
-    if (canUpdate) editableStageKeys.push(key);
-  }
+    if (canUpdate && activeSet.has(key)) editableStageKeys.push(key);
 
-  const stageStatuses: Record<string, StageStatusValue> = {};
-  for (const key of ORDER_STAGE_KEYS) {
     const existing = order.stageStatuses?.[key];
     if (existing) {
       stageStatuses[key] = existing;
-    } else if (key === 'qa') {
-      stageStatuses[key] = order.qaStatus === 'APPROVED' ? 'completed' : 'in_progress';
     } else if (order.status === 'DISPATCHED') {
       stageStatuses[key] = 'completed';
     } else if (order.stageKey === key && order.status === 'ACTIVE') {
@@ -218,28 +230,24 @@ function nextMockSequence(prefix: string): number {
   return maxSeq + 1;
 }
 
-function recordAudit(params: {
-  actor: { id: string; name: string; email: string };
-  targetResource: 'user' | 'role' | 'stage' | 'order' | 'product';
-  targetId: string;
-  action: AuditAction;
-  summary: string;
-  before: Record<string, unknown> | null;
-  after: Record<string, unknown> | null;
-}) {
-  mockState.auditLogs.unshift({
-    id: generateId('65aa'),
-    actorId: params.actor.id,
-    actorName: params.actor.name,
-    actorEmail: params.actor.email,
-    targetResource: params.targetResource,
-    targetId: params.targetId,
-    action: params.action,
-    summary: params.summary,
-    before: params.before,
-    after: params.after,
-    timestamp: new Date().toISOString(),
-  });
+function countMockOrderRefsForStage(stageKey: string): number {
+  const key = stageKey.trim().toLowerCase();
+  return mockState.orders.filter((order) => {
+    if (order.stageKey === key) return true;
+    const status = order.stageStatuses?.[key];
+    if (status === 'in_progress' || status === 'completed') return true;
+    const data = order.stageData?.[key];
+    return Boolean(data && Object.keys(data).length > 0);
+  }).length;
+}
+
+function getStagesWithCounts() {
+  return [...mockState.stages]
+    .sort((a, b) => a.displayOrder - b.displayOrder)
+    .map((stage) => ({
+      ...stage,
+      orderCount: countMockOrderRefsForStage(stage.key),
+    }));
 }
 
 export const handlers = [
@@ -302,8 +310,55 @@ export const handlers = [
   http.get('/api/stages', () => {
     const auth = requireAuth();
     if ('error' in auth) return auth.error;
-    const ordered = [...mockState.stages].sort((a, b) => a.displayOrder - b.displayOrder);
-    return HttpResponse.json({ success: true, data: ordered });
+    return HttpResponse.json({ success: true, data: getStagesWithCounts() });
+  }),
+
+  http.post('/api/stages', async ({ request }) => {
+    const auth = requireAuth(PERMISSIONS.WORKFLOW_MANAGE);
+    if ('error' in auth) return auth.error;
+    const parsed = CreateStageInputSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) {
+      return fail(
+        400,
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Invalid process definition.',
+      );
+    }
+    const key = parsed.data.key ?? slugifyProcessKey(parsed.data.label);
+    if (mockState.stages.some((s) => s.key === key)) {
+      return fail(409, 'STAGE_KEY_EXISTS', `A process with key "${key}" already exists.`);
+    }
+    const created = {
+      id: generateId('65e1'),
+      key,
+      label: parsed.data.label,
+      description: parsed.data.description,
+      sequence: mockState.stages.length + 1,
+      displayOrder: mockState.stages.length + 1,
+      isParallel: false,
+      parallelGroupId: null,
+      isSequenceLocked: parsed.data.isTerminal,
+      isSystem: false,
+      isTerminal: parsed.data.isTerminal,
+      isActive: true,
+      showInSidebar: parsed.data.showInSidebar,
+      sidebarPath: `/orders?stage=${key}`,
+      requiredPermission: getProcessReadPermission(key),
+      colorToken: parsed.data.colorToken,
+      targetDays: parsed.data.isTerminal ? null : parsed.data.targetDays,
+      fields: parsed.data.fields,
+      version: 0,
+    };
+    const combined = [...mockState.stages].sort((a, b) => a.displayOrder - b.displayOrder);
+    if (!created.isTerminal) {
+      const termIdx = combined.findIndex((s) => s.isActive && s.isTerminal);
+      if (termIdx >= 0) combined.splice(termIdx, 0, created);
+      else combined.push(created);
+    } else {
+      combined.push(created);
+    }
+    mockState.stages = normalizeStageSequences(combined);
+    return HttpResponse.json({ success: true, data: getStagesWithCounts() }, { status: 201 });
   }),
 
   http.patch('/api/stages/reorder', async ({ request }) => {
@@ -312,23 +367,98 @@ export const handlers = [
     const parsed = ReorderStagesInputSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return fail(400, 'VALIDATION_ERROR', 'Invalid stage reorder payload.');
 
-    const beforeOrder = [...mockState.stages]
-      .sort((a, b) => a.displayOrder - b.displayOrder)
-      .map((s) => s.key);
     const result = validateAndApplyReorder(mockState.stages, parsed.data.orderedIds);
     if (!result.ok) return fail(409, result.code, result.message);
 
     mockState.stages = result.stages.map((s) => ({ ...s, version: s.version + 1 }));
-    recordAudit({
-      actor: auth.actor,
-      targetResource: 'stage',
-      targetId: 'pipeline',
-      action: 'stage_reorder',
-      summary: 'Updated order process sequence',
-      before: { order: beforeOrder },
-      after: { order: mockState.stages.map((s) => s.key) },
+    return HttpResponse.json({ success: true, data: getStagesWithCounts() });
+  }),
+
+  http.patch('/api/stages/:id', async ({ params, request }) => {
+    const auth = requireAuth(PERMISSIONS.WORKFLOW_MANAGE);
+    if ('error' in auth) return auth.error;
+    const parsed = UpdateStageInputSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) {
+      return fail(
+        400,
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Invalid process update.',
+      );
+    }
+    const existing = mockState.stages.find((s) => s.id === String(params.id));
+    if (!existing) return fail(404, 'NOT_FOUND', 'Process not found.');
+    if (existing.version !== parsed.data.version) {
+      return fail(409, 'CONCURRENCY_CONFLICT', 'Process was modified. Refresh and retry.');
+    }
+    const nextIsTerminal = parsed.data.isTerminal ?? existing.isTerminal;
+    const nextIsActive = parsed.data.isActive ?? existing.isActive;
+    const breakPairing = (!nextIsActive || nextIsTerminal) && existing.parallelGroupId !== null;
+    const oldGroup = existing.parallelGroupId;
+
+    existing.label = parsed.data.label ?? existing.label;
+    existing.description = parsed.data.description ?? existing.description;
+    existing.colorToken = parsed.data.colorToken ?? existing.colorToken;
+    existing.isTerminal = nextIsTerminal;
+    existing.isActive = nextIsActive;
+    existing.showInSidebar = nextIsActive
+      ? (parsed.data.showInSidebar ?? existing.showInSidebar)
+      : false;
+    existing.targetDays = nextIsTerminal
+      ? null
+      : parsed.data.targetDays !== undefined
+        ? parsed.data.targetDays
+        : existing.targetDays;
+    existing.fields = parsed.data.fields ?? existing.fields;
+    existing.version += 1;
+
+    if (breakPairing && oldGroup) {
+      for (const st of mockState.stages) {
+        if (st.parallelGroupId === oldGroup) {
+          st.isParallel = false;
+          st.parallelGroupId = null;
+          st.isSequenceLocked = st.isTerminal;
+        }
+      }
+    }
+    mockState.stages = normalizeStageSequences(
+      [...mockState.stages].sort((a, b) => a.displayOrder - b.displayOrder),
+    );
+    return HttpResponse.json({ success: true, data: getStagesWithCounts() });
+  }),
+
+  http.delete('/api/stages/:id', ({ params }) => {
+    const auth = requireAuth(PERMISSIONS.WORKFLOW_MANAGE);
+    if ('error' in auth) return auth.error;
+    const existing = mockState.stages.find((s) => s.id === String(params.id));
+    if (!existing) return fail(404, 'NOT_FOUND', 'Process not found.');
+    const refCount = countMockOrderRefsForStage(existing.key);
+    if (refCount > 0) {
+      return fail(
+        409,
+        'STAGE_IN_USE',
+        `Cannot delete "${existing.label}" because ${refCount} ${refCount === 1 ? 'order references' : 'orders reference'} it. Archive it instead.`,
+      );
+    }
+    const oldGroup = existing.parallelGroupId;
+    mockState.stages = mockState.stages
+      .filter((s) => s.id !== existing.id)
+      .map((s) =>
+        oldGroup && s.parallelGroupId === oldGroup
+          ? { ...s, isParallel: false, parallelGroupId: null, isSequenceLocked: s.isTerminal }
+          : s,
+      );
+    mockState.stages = normalizeStageSequences(mockState.stages);
+    const removeSet = new Set([
+      getProcessReadPermission(existing.key),
+      getProcessUpdatePermission(existing.key),
+    ]);
+    for (const role of mockState.roles) {
+      role.permissions = role.permissions.filter((p) => !removeSet.has(p));
+    }
+    return HttpResponse.json({
+      success: true,
+      data: { id: existing.id, key: existing.key, deleted: true as const },
     });
-    return HttpResponse.json({ success: true, data: mockState.stages });
   }),
 
   http.patch('/api/stages/:id/parallel', async ({ params, request }) => {
@@ -343,21 +473,8 @@ export const handlers = [
       return fail(result.code === 'NOT_FOUND' ? 404 : 409, result.code, result.message);
     }
 
-    const target = result.stages.find((s) => s.id === stageId);
     mockState.stages = result.stages.map((s) => ({ ...s, version: s.version + 1 }));
-    recordAudit({
-      actor: auth.actor,
-      targetResource: 'stage',
-      targetId: stageId,
-      action: 'stage_parallel_toggle',
-      summary: `${parsed.data.isParallel ? 'Enabled' : 'Disabled'} parallel pairing on ${target?.label ?? stageId}`,
-      before: { isParallel: !parsed.data.isParallel },
-      after: {
-        isParallel: parsed.data.isParallel,
-        parallelGroupId: target?.parallelGroupId ?? null,
-      },
-    });
-    return HttpResponse.json({ success: true, data: mockState.stages });
+    return HttpResponse.json({ success: true, data: getStagesWithCounts() });
   }),
 
   http.get('/api/dashboard/summary', ({ request }) => {
@@ -532,15 +649,6 @@ export const handlers = [
       updatedAt: now,
     };
     mockState.users.unshift(record);
-    recordAudit({
-      actor: auth.actor,
-      targetResource: 'user',
-      targetId: record.id,
-      action: 'create',
-      summary: `Created user ${record.name}`,
-      before: null,
-      after: { name: record.name, email: record.email, roleId: record.roleId },
-    });
     return HttpResponse.json(
       { success: true, data: { user: toUserDto(record), temporaryPassword } },
       { status: 201 },
@@ -578,22 +686,12 @@ export const handlers = [
       }
     }
 
-    const before = { name: user.name, roleId: user.roleId, plantScope: user.plantScope };
     if (parsed.data.name !== undefined) user.name = parsed.data.name;
     if (parsed.data.roleId !== undefined) user.roleId = parsed.data.roleId;
     if (parsed.data.plantScope !== undefined) user.plantScope = parsed.data.plantScope;
     user.version += 1;
     user.updatedAt = new Date().toISOString();
 
-    recordAudit({
-      actor: auth.actor,
-      targetResource: 'user',
-      targetId: user.id,
-      action: 'update',
-      summary: `Updated user ${user.name}`,
-      before,
-      after: { name: user.name, roleId: user.roleId, plantScope: user.plantScope },
-    });
     return HttpResponse.json({ success: true, data: toUserDto(user) });
   }),
 
@@ -623,19 +721,9 @@ export const handlers = [
       }
     }
 
-    const beforeStatus = user.status;
     user.status = parsed.data.status;
     user.version += 1;
     user.updatedAt = new Date().toISOString();
-    recordAudit({
-      actor: auth.actor,
-      targetResource: 'user',
-      targetId: user.id,
-      action: 'status_change',
-      summary: `${parsed.data.status === 'active' ? 'Reactivated' : 'Deactivated'} ${user.name}`,
-      before: { status: beforeStatus },
-      after: { status: user.status },
-    });
     return HttpResponse.json({ success: true, data: toUserDto(user) });
   }),
 
@@ -650,15 +738,6 @@ export const handlers = [
     user.mustChangePassword = true;
     user.version += 1;
     user.updatedAt = new Date().toISOString();
-    recordAudit({
-      actor: auth.actor,
-      targetResource: 'user',
-      targetId: user.id,
-      action: 'password_reset',
-      summary: `Reset password for ${user.name}`,
-      before: null,
-      after: { mustChangePassword: true },
-    });
     return HttpResponse.json({
       success: true,
       data: { userId: user.id, temporaryPassword, mustChangePassword: true },
@@ -701,15 +780,6 @@ export const handlers = [
       updatedAt: now,
     };
     mockState.roles.push(role);
-    recordAudit({
-      actor: auth.actor,
-      targetResource: 'role',
-      targetId: role.id,
-      action: 'create',
-      summary: `Created role ${role.name}`,
-      before: null,
-      after: { name: role.name, permissions: role.permissions },
-    });
     return HttpResponse.json({ success: true, data: { ...role, userCount: 0 } }, { status: 201 });
   }),
 
@@ -725,24 +795,10 @@ export const handlers = [
       return fail(409, 'SYSTEM_ROLE_PROTECTED', 'The Admin system role cannot be modified.');
     }
 
-    const before = {
-      name: role.name,
-      description: role.description,
-      permissions: [...role.permissions],
-    };
     if (!role.isSystem && parsed.data.name !== undefined) role.name = parsed.data.name;
     if (parsed.data.description !== undefined) role.description = parsed.data.description;
     role.permissions = Array.from(new Set(parsed.data.permissions));
     role.updatedAt = new Date().toISOString();
-    recordAudit({
-      actor: auth.actor,
-      targetResource: 'role',
-      targetId: role.id,
-      action: 'role_update',
-      summary: `Updated permissions for ${role.name}`,
-      before,
-      after: { name: role.name, description: role.description, permissions: role.permissions },
-    });
     return HttpResponse.json({
       success: true,
       data: { ...role, userCount: mockState.users.filter((u) => u.roleId === role.id).length },
@@ -752,28 +808,9 @@ export const handlers = [
   http.get('/api/permissions', () => {
     const auth = requireAuth(PERMISSIONS.ROLES_READ);
     if ('error' in auth) return auth.error;
-    return HttpResponse.json({ success: true, data: PERMISSION_CATALOG });
-  }),
-
-  http.get('/api/audit-logs', ({ request }) => {
-    const auth = requireAuth(PERMISSIONS.AUDIT_READ);
-    if ('error' in auth) return auth.error;
-    const url = new URL(request.url);
-    const parsed = AuditLogListQuerySchema.safeParse(Object.fromEntries(url.searchParams));
-    if (!parsed.success) return fail(400, 'VALIDATION_ERROR', 'Invalid audit query.');
-
-    const { page, limit, targetResource, targetId } = parsed.data;
-    const filtered = mockState.auditLogs.filter((entry) => {
-      if (targetResource && entry.targetResource !== targetResource) return false;
-      if (targetId && entry.targetId !== targetId) return false;
-      return true;
-    });
-    const total = filtered.length;
-    const start = (page - 1) * limit;
     return HttpResponse.json({
       success: true,
-      data: filtered.slice(start, start + limit),
-      meta: { page, limit, total, totalPages: total === 0 ? 0 : Math.ceil(total / limit) },
+      data: buildFullPermissionCatalog(mockState.stages),
     });
   }),
 
@@ -786,26 +823,14 @@ export const handlers = [
     if (!parsed.success) return fail(400, 'VALIDATION_ERROR', 'Invalid completion days.');
 
     const stage = mockState.stages.find((s) => s.id === String(params.id));
-    if (!stage) return fail(404, 'NOT_FOUND', 'Stage not found.');
+    if (!stage) return fail(404, 'NOT_FOUND', 'Process not found.');
     if (stage.isTerminal) {
-      return fail(409, 'SYSTEM_ROLE_PROTECTED', 'Terminal stages do not track completion days.');
+      return fail(409, 'SYSTEM_ROLE_PROTECTED', 'Final stages do not track completion days.');
     }
 
-    const before = { targetDays: stage.targetDays };
     stage.targetDays = parsed.data.targetDays;
     stage.version += 1;
-    recordAudit({
-      actor: auth.actor,
-      targetResource: 'stage',
-      targetId: stage.id,
-      action: 'stage_target_days_update',
-      summary: `Updated ${stage.label} completion days to ${parsed.data.targetDays}`,
-      before,
-      after: { targetDays: stage.targetDays },
-    });
-
-    const sortedStages = [...mockState.stages].sort((a, b) => a.displayOrder - b.displayOrder);
-    return HttpResponse.json({ success: true, data: sortedStages });
+    return HttpResponse.json({ success: true, data: getStagesWithCounts() });
   }),
 
   http.get('/api/orders', ({ request }) => {
@@ -917,10 +942,11 @@ export const handlers = [
       return fail(400, 'VALIDATION_ERROR', 'Selected brand does not match plant and product type.');
     }
     const activeStages = [...mockState.stages]
-      .filter((s) => s.isActive && !s.isTerminal)
+      .filter((s) => s.isActive)
       .sort((a, b) => a.displayOrder - b.displayOrder);
-    const firstStage = activeStages[0];
-    const initialStageKey = firstStage?.key ?? 'pis';
+    const nonTerminal = activeStages.filter((s) => !s.isTerminal);
+    const firstStage = nonTerminal[0] ?? activeStages[0];
+    const initialStageKey = firstStage?.key ?? 'unassigned';
     const prefix = generateOrderNumberPrefix(input.plant, input.productType, input.orderDate);
     const orderNo = formatNextOrderNumber(prefix, nextMockSequence(prefix));
     const foils = isBoxStripProductType(input.productType)
@@ -985,20 +1011,12 @@ export const handlers = [
       orderDate: input.orderDate,
       stageStartedAt: now,
       stageCompletionDays: firstStage?.targetDays ?? null,
-      stageStatuses: {
-        pis: (initialStageKey === 'pis' ? 'in_progress' : 'upcoming') as StageStatusValue,
-        artwork: (initialStageKey === 'artwork' ? 'in_progress' : 'upcoming') as StageStatusValue,
-        qa: 'in_progress' as StageStatusValue,
-        pm_supply: (initialStageKey === 'pm_supply'
-          ? 'in_progress'
-          : 'upcoming') as StageStatusValue,
-        production: (initialStageKey === 'production'
-          ? 'in_progress'
-          : 'upcoming') as StageStatusValue,
-        qc: (initialStageKey === 'qc' ? 'in_progress' : 'upcoming') as StageStatusValue,
-        packing: (initialStageKey === 'packing' ? 'in_progress' : 'upcoming') as StageStatusValue,
-        dispatch: (initialStageKey === 'dispatch' ? 'in_progress' : 'upcoming') as StageStatusValue,
-      },
+      stageStatuses: Object.fromEntries(
+        activeStages.map((s) => [
+          s.key,
+          (s.key === initialStageKey ? 'in_progress' : 'upcoming') as StageStatusValue,
+        ]),
+      ),
       stageData: {},
       history: [
         {
@@ -1017,15 +1035,6 @@ export const handlers = [
       updatedAt: now,
     };
     mockState.orders.unshift(record);
-    recordAudit({
-      actor: auth.actor,
-      targetResource: 'order',
-      targetId: record.id,
-      action: 'order_create',
-      summary: `Created sales order ${orderNo} for ${record.party}`,
-      before: null,
-      after: { orderNo, plant: record.plant, productType: record.productType },
-    });
     return HttpResponse.json(
       { success: true, data: mapMockOrderDetailDto(record, firstStage, perms) },
       { status: 201 },
@@ -1154,16 +1163,28 @@ export const handlers = [
     if ('error' in auth) return auth.error;
     const perms = getActorPermissions(auth.actor);
     const stageKey = String(params.stageKey).trim().toLowerCase();
-    if (!isEditableOrderStageKey(stageKey)) {
-      return fail(400, 'VALIDATION_ERROR', `Unknown process stage: ${stageKey}.`);
-    }
-    const updatePerm = getStageUpdatePermission(stageKey)!;
+    const updatePerm = getProcessUpdatePermission(stageKey);
     if (!hasPermission(perms, updatePerm)) {
-      return fail(403, 'FORBIDDEN', `You do not have permission to update the ${stageKey} stage.`);
+      return fail(
+        403,
+        'FORBIDDEN',
+        `You do not have permission to update the ${stageKey} process.`,
+      );
+    }
+    const stageDoc = mockState.stages.find((s) => s.key === stageKey);
+    if (!stageDoc) {
+      return fail(404, 'NOT_FOUND', `Process "${stageKey}" was not found.`);
+    }
+    if (!stageDoc.isActive) {
+      return fail(409, 'CONFLICT', `Process "${stageDoc.label}" is archived.`);
     }
     const body = UpdateOrderStageInputSchema.safeParse(await request.json().catch(() => null));
     if (!body.success) return fail(400, 'VALIDATION_ERROR', 'Invalid stage payload.');
-    const stageValid = validateStageUpdatePayload(stageKey, body.data.mode, body.data.data);
+    const stageValid = validateDynamicStageData(
+      stageDoc.fields ?? [],
+      body.data.mode,
+      body.data.data,
+    );
     if (!stageValid.success) {
       return fail(
         400,
@@ -1181,23 +1202,19 @@ export const handlers = [
     }
 
     const activeOrdered = [...mockState.stages]
-      .filter((s) => s.isActive && !s.isTerminal)
+      .filter((s) => s.isActive)
       .sort((a, b) => a.displayOrder - b.displayOrder);
-    const terminal = mockState.stages.find((s) => s.isTerminal);
-    const stageDoc = mockState.stages.find((s) => s.key === stageKey);
     const now = new Date().toISOString();
 
     order.stageData = { ...(order.stageData ?? {}), [stageKey]: stageValid.data };
     order.stageStatuses = { ...(order.stageStatuses ?? {}) };
     if (body.data.mode === 'complete') {
       order.stageStatuses[stageKey] = 'completed';
-      if (stageKey === 'qa') {
-        order.qaStatus = 'APPROVED';
-      } else if (stageKey === 'dispatch') {
+      if (stageDoc.isTerminal) {
         order.status = 'DISPATCHED';
-        order.stageKey = terminal?.key ?? 'dispatched';
+        order.stageKey = stageDoc.key;
         order.stageCompletionDays = null;
-      } else if (order.stageKey === stageKey) {
+      } else if (order.stageKey === stageKey || order.stageKey === 'unassigned') {
         const idx = activeOrdered.findIndex((s) => s.key === stageKey);
         const nextStage = idx >= 0 ? activeOrdered[idx + 1] : undefined;
         if (nextStage) {
@@ -1286,26 +1303,10 @@ export const handlers = [
     }
 
     const st = mockState.stages.find((s) => s.key === order.stageKey);
-    const before = {
-      stageCompletionDays: order.stageCompletionDays ?? st?.targetDays ?? null,
-      stageStartedAt: order.stageStartedAt,
-    };
     order.stageCompletionDays = parsed.data.stageCompletionDays;
     if (parsed.data.stageStartedAt) {
       order.stageStartedAt = parsed.data.stageStartedAt;
     }
-    recordAudit({
-      actor: auth.actor,
-      targetResource: 'order',
-      targetId: order.id,
-      action: 'order_sla_update',
-      summary: `Updated completion days for ${order.orderNo} to ${parsed.data.stageCompletionDays} days`,
-      before,
-      after: {
-        stageCompletionDays: order.stageCompletionDays,
-        stageStartedAt: order.stageStartedAt,
-      },
-    });
 
     return HttpResponse.json({
       success: true,
@@ -1438,19 +1439,6 @@ export const handlers = [
       updatedAt: now,
     };
     mockState.products.unshift(created);
-    recordAudit({
-      actor: auth.actor,
-      targetResource: 'product',
-      targetId: created.id,
-      action: 'create',
-      summary: `Created product ${created.brandName ?? created.genericName}`,
-      before: null,
-      after: {
-        plant: created.plant,
-        productType: created.productType,
-        brandName: created.brandName,
-      },
-    });
     return HttpResponse.json({ success: true, data: created }, { status: 201 });
   }),
 
@@ -1482,11 +1470,6 @@ export const handlers = [
       return fail(404, 'NOT_FOUND', 'Selected tablet shape not found.');
     }
 
-    const before = {
-      plant: existing.plant,
-      productType: existing.productType,
-      brandName: existing.brandName,
-    };
     Object.assign(existing, {
       plant: input.plant,
       productType: input.productType,
@@ -1523,19 +1506,6 @@ export const handlers = [
       version: existing.version + 1,
       updatedAt: new Date().toISOString(),
     });
-    recordAudit({
-      actor: auth.actor,
-      targetResource: 'product',
-      targetId: existing.id,
-      action: 'update',
-      summary: `Updated product ${existing.brandName ?? existing.genericName}`,
-      before,
-      after: {
-        plant: existing.plant,
-        productType: existing.productType,
-        brandName: existing.brandName,
-      },
-    });
     return HttpResponse.json({ success: true, data: existing });
   }),
 
@@ -1548,19 +1518,9 @@ export const handlers = [
     const existing = mockState.products.find((p) => p.id === String(params.id));
     if (!existing) return fail(404, 'NOT_FOUND', 'Product brand not found.');
 
-    const beforeStatus = existing.status;
     existing.status = parsed.data.status;
     existing.version += 1;
     existing.updatedAt = new Date().toISOString();
-    recordAudit({
-      actor: auth.actor,
-      targetResource: 'product',
-      targetId: existing.id,
-      action: 'status_change',
-      summary: `${parsed.data.status === 'active' ? 'Activated' : 'Deactivated'} ${existing.brandName ?? existing.genericName}`,
-      before: { status: beforeStatus },
-      after: { status: existing.status },
-    });
     return HttpResponse.json({ success: true, data: existing });
   }),
 ];

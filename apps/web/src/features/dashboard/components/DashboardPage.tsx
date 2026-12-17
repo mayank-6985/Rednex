@@ -1,4 +1,4 @@
-import { PERMISSIONS, type RecentOrderDto } from '@rednex/contracts';
+import { PERMISSIONS, type RecentOrderDto } from '@sanolet/contracts';
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table';
 import {
   Activity,
@@ -264,7 +264,7 @@ export function DashboardPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-ink">Dashboard</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Live pharmaceutical manufacturing pipeline from PIS through dispatch.
+            Live order tracking across your configured manufacturing processes.
           </p>
         </div>
 
@@ -390,7 +390,7 @@ export function DashboardPage() {
               to="/workflow"
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-primary transition-all duration-150 ease-out hover:bg-primary-soft active:scale-[0.97]"
             >
-              Configure sequence <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              Manage processes <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
           </div>
 
@@ -401,9 +401,15 @@ export function DashboardPage() {
               ))}
             </div>
           ) : pipelineSteps.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-border-subtle px-4 py-8 text-center text-sm text-ink-subtle">
-              No active process stages configured yet.
-            </p>
+            <div className="rounded-xl border border-dashed border-border-subtle px-4 py-8 text-center space-y-2">
+              <p className="text-sm font-medium text-ink">No active processes configured yet.</p>
+              <Link
+                to="/workflow"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
+              >
+                Open Process Builder <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </div>
           ) : (
             <div className="flex flex-wrap gap-3">
               {pipelineSteps.map((step) => {
@@ -556,7 +562,7 @@ export function DashboardPage() {
             </div>
           ) : (
             <>
-              <div className="rdx-scroll hidden overflow-x-auto md:block">
+              <div className="snl-scroll hidden overflow-x-auto md:block">
                 <table aria-label="Recent orders" className="w-full text-left">
                   <thead className="border-b border-border-subtle bg-surface-subtle/70">
                     {table.getHeaderGroups().map((headerGroup) => (

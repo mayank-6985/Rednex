@@ -1,5 +1,5 @@
 {
-  "name": "rednex-monorepo",
+  "name": "sanolet-monorepo",
   "private": true,
   "version": "1.0.0",
   "type": "module",
@@ -9,19 +9,19 @@
     "pnpm": ">=10.0.0"
   },
   "scripts": {
-    "dev": "pnpm --parallel --filter @rednex/api --filter @rednex/web dev",
-    "dev:web": "pnpm --filter @rednex/web dev",
-    "dev:api": "pnpm --filter @rednex/api dev",
-    "build": "pnpm --filter @rednex/contracts build && pnpm --filter @rednex/api build && pnpm --filter @rednex/web build",
+    "dev": "pnpm --parallel --filter @sanolet/api --filter @sanolet/web dev",
+    "dev:web": "pnpm --filter @sanolet/web dev",
+    "dev:api": "pnpm --filter @sanolet/api dev",
+    "build": "pnpm --filter @sanolet/contracts build && pnpm --filter @sanolet/api build && pnpm --filter @sanolet/web build",
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "pnpm test:unit && pnpm test:integration",
-    "test:unit": "pnpm --filter @rednex/contracts test && pnpm --filter @rednex/web test",
-    "test:integration": "pnpm --filter @rednex/api test",
-    "test:coverage": "pnpm --filter @rednex/contracts test:coverage && pnpm --filter @rednex/web test:coverage && pnpm --filter @rednex/api test:coverage",
-    "test:e2e": "pnpm --filter @rednex/api build && pnpm --filter @rednex/web test:e2e",
+    "test:unit": "pnpm --filter @sanolet/contracts test && pnpm --filter @sanolet/web test",
+    "test:integration": "pnpm --filter @sanolet/api test",
+    "test:coverage": "pnpm --filter @sanolet/contracts test:coverage && pnpm --filter @sanolet/web test:coverage && pnpm --filter @sanolet/api test:coverage",
+    "test:e2e": "pnpm --filter @sanolet/api build && pnpm --filter @sanolet/web test:e2e",
     "prepare": "husky"
   },
   "devDependencies": {

@@ -1,4 +1,4 @@
-import { type ApiErrorCode } from '@rednex/contracts';
+import { type ApiErrorCode } from '@sanolet/contracts';
 
 export class AppError extends Error {
   public readonly status: number;

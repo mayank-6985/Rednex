@@ -1,4 +1,4 @@
-import { DashboardSummaryQuerySchema, PERMISSIONS } from '@rednex/contracts';
+import { DashboardSummaryQuerySchema, PERMISSIONS } from '@sanolet/contracts';
 import { parseSearchQuery } from '@/lib/validation';
 import { jsonOk } from '@/middleware/security';
 import { createPreflightHandler, withAuth } from '@/middleware/withAuth';

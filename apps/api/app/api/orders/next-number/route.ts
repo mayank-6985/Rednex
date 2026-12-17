@@ -1,4 +1,4 @@
-import { NextOrderNumberQuerySchema, PERMISSIONS } from '@rednex/contracts';
+import { NextOrderNumberQuerySchema, PERMISSIONS } from '@sanolet/contracts';
 import { parseSearchQuery } from '@/lib/validation';
 import { jsonOk } from '@/middleware/security';
 import { createPreflightHandler, withAuth } from '@/middleware/withAuth';

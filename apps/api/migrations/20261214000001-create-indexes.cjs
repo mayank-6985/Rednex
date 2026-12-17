@@ -19,12 +19,6 @@ module.exports = {
       { key: { userId: 1 }, name: 'sessions_userId_idx' },
     ]);
 
-    await db.collection('audit_logs').createIndexes([
-      { key: { timestamp: -1 }, name: 'audit_timestamp_desc_idx' },
-      { key: { targetResource: 1, targetId: 1, timestamp: -1 }, name: 'audit_target_idx' },
-      { key: { actorId: 1, timestamp: -1 }, name: 'audit_actor_idx' },
-    ]);
-
     await db.collection('stage_definitions').createIndexes([
       { key: { key: 1 }, unique: true, name: 'stages_key_unique' },
       { key: { displayOrder: 1 }, unique: true, name: 'stages_displayOrder_unique' },
@@ -40,14 +34,7 @@ module.exports = {
   },
 
   async down(db) {
-    for (const name of [
-      'roles',
-      'users',
-      'sessions',
-      'audit_logs',
-      'stage_definitions',
-      'orders',
-    ]) {
+    for (const name of ['roles', 'users', 'sessions', 'stage_definitions', 'orders']) {
       await db.collection(name).dropIndexes();
     }
   },

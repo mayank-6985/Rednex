@@ -1,4 +1,4 @@
-import { type OrderBrandSnapshot } from '@rednex/contracts';
+import { type OrderBrandSnapshot } from '@sanolet/contracts';
 
 interface SnapshotField {
   label: string;

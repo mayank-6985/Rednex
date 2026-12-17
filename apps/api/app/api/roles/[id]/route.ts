@@ -1,4 +1,4 @@
-import { ObjectIdStringSchema, PERMISSIONS, UpdateRoleRequestSchema } from '@rednex/contracts';
+import { ObjectIdStringSchema, PERMISSIONS, UpdateRoleRequestSchema } from '@sanolet/contracts';
 import { AppError } from '@/lib/errors';
 import { parseJsonBody } from '@/lib/validation';
 import { jsonOk } from '@/middleware/security';

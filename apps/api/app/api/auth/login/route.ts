@@ -1,4 +1,4 @@
-import { LoginRequestSchema } from '@rednex/contracts';
+import { LoginRequestSchema } from '@sanolet/contracts';
 import { getEnv } from '@/config/env';
 import { connectToDatabase } from '@/db/connection';
 import { parseJsonBody } from '@/lib/validation';

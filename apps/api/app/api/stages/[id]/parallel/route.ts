@@ -2,7 +2,7 @@ import {
   ObjectIdStringSchema,
   PERMISSIONS,
   ToggleStageParallelInputSchema,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { AppError } from '@/lib/errors';
 import { parseJsonBody } from '@/lib/validation';
 import { jsonOk } from '@/middleware/security';

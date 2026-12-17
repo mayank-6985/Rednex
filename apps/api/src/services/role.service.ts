@@ -5,12 +5,10 @@ import {
   type UpdateRoleRequest,
   hasAllPermissions,
   SYSTEM_ROLE_KEYS,
-} from '@rednex/contracts';
-import mongoose from 'mongoose';
+} from '@sanolet/contracts';
 import { withTransaction } from '@/db/transaction';
 import { AppError, isDuplicateKeyError } from '@/lib/errors';
 import { invalidatePermissionCache } from '@/lib/permissionCache';
-import { auditLogRepository } from '@/repositories/audit.repository';
 import { roleRepository, toRoleDto } from '@/repositories/role.repository';
 import { userRepository } from '@/repositories/user.repository';
 
@@ -25,7 +23,7 @@ export const roleService = {
   },
 
   async createRole(
-    actor: AuthUserDto,
+    _actor: AuthUserDto,
     actorPermissions: ReadonlySet<string>,
     input: CreateRoleRequest,
   ): Promise<RoleDto> {
@@ -45,7 +43,7 @@ export const roleService = {
 
     try {
       const created = await withTransaction(async (session) => {
-        const doc = await roleRepository.create(
+        return roleRepository.create(
           {
             key,
             name: input.name,
@@ -55,21 +53,6 @@ export const roleService = {
           },
           session,
         );
-        await auditLogRepository.append(
-          {
-            actorId: new mongoose.Types.ObjectId(actor.id),
-            actorName: actor.name,
-            actorEmail: actor.email,
-            targetResource: 'role',
-            targetId: doc._id.toHexString(),
-            action: 'create',
-            summary: `Created role ${doc.name}`,
-            before: null,
-            after: { name: doc.name, permissions: doc.permissions },
-          },
-          session,
-        );
-        return doc;
       });
       return toRoleDto(created, 0);
     } catch (err) {
@@ -85,7 +68,7 @@ export const roleService = {
   },
 
   async updateRole(
-    actor: AuthUserDto,
+    _actor: AuthUserDto,
     actorPermissions: ReadonlySet<string>,
     roleId: string,
     input: UpdateRoleRequest,
@@ -118,24 +101,6 @@ export const roleService = {
       };
 
       const nextDoc = await roleRepository.updateById(roleId, patch, session);
-      await auditLogRepository.append(
-        {
-          actorId: new mongoose.Types.ObjectId(actor.id),
-          actorName: actor.name,
-          actorEmail: actor.email,
-          targetResource: 'role',
-          targetId: roleId,
-          action: 'role_update',
-          summary: `Updated permissions for ${existing.name}`,
-          before: {
-            name: existing.name,
-            description: existing.description,
-            permissions: existing.permissions,
-          },
-          after: patch,
-        },
-        session,
-      );
       return nextDoc!;
     });
 

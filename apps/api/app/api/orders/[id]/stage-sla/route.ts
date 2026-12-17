@@ -1,4 +1,4 @@
-import { PERMISSIONS, UpdateOrderStageSlaInputSchema } from '@rednex/contracts';
+import { PERMISSIONS, UpdateOrderStageSlaInputSchema } from '@sanolet/contracts';
 import { parseJsonBody, parseObjectIdParam } from '@/lib/validation';
 import { jsonOk } from '@/middleware/security';
 import { createPreflightHandler, withAuth } from '@/middleware/withAuth';

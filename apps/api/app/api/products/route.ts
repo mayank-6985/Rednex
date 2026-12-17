@@ -2,7 +2,7 @@ import {
   CreateProductBrandInputSchema,
   PERMISSIONS,
   ProductListQuerySchema,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { buildPaginationMeta } from '@/lib/queryHelpers';
 import { parseJsonBody, parseSearchQuery } from '@/lib/validation';
 import { jsonOk } from '@/middleware/security';

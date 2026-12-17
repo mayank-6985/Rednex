@@ -19,7 +19,7 @@ describe('Orders stage SLA & Overdue tracking view', () => {
     });
 
     expect(await screen.findByRole('heading', { name: /artwork orders/i })).toBeInTheDocument();
-    expect(await screen.findByText('RDX-BD-2026-12-0001')).toBeInTheDocument();
+    expect(await screen.findByText('SNL-BD-2026-12-0001')).toBeInTheDocument();
     expect(screen.getByText(/overdue by \d+ day/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /edit completion days/i })).not.toBeInTheDocument();
 
@@ -32,7 +32,7 @@ describe('Orders stage SLA & Overdue tracking view', () => {
     renderWithProviders(<OrdersPlaceholderPage />, { route: '/orders?stage=artwork' });
 
     const editBtn = await screen.findByRole('button', {
-      name: /edit completion days for rdx-bd-2026-12-0001/i,
+      name: /edit completion days for snl-bd-2026-12-0001/i,
     });
     await user.click(editBtn);
 
@@ -52,18 +52,18 @@ describe('Orders stage SLA & Overdue tracking view', () => {
     const user = userEvent.setup({ delay: null });
     renderWithProviders(<OrdersPlaceholderPage />, { route: '/orders' });
 
-    expect(await screen.findByText('RDX-BD-2026-12-0001')).toBeInTheDocument();
+    expect(await screen.findByText('SNL-BD-2026-12-0001')).toBeInTheDocument();
 
     // Filter Overdue -> Due Soon -> All tabs
     await user.click(screen.getByRole('button', { name: 'Overdue' }));
     await waitFor(() => {
-      expect(screen.queryByText('RDX-GT-2026-11-0014')).not.toBeInTheDocument();
-      expect(screen.getByText('RDX-BD-2026-12-0001')).toBeInTheDocument();
+      expect(screen.queryByText('SNL-GT-2026-11-0014')).not.toBeInTheDocument();
+      expect(screen.getByText('SNL-BD-2026-12-0001')).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole('button', { name: 'Due Soon' }));
     await waitFor(() => {
-      expect(screen.getByText('RDX-GT-2026-11-0014')).toBeInTheDocument();
+      expect(screen.getByText('SNL-GT-2026-11-0014')).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole('button', { name: 'All' }));
@@ -73,11 +73,11 @@ describe('Orders stage SLA & Overdue tracking view', () => {
     expect(await screen.findByText(/no matching orders found/i)).toBeInTheDocument();
 
     await user.clear(searchBox);
-    expect(await screen.findByText('RDX-GT-2026-11-0014')).toBeInTheDocument();
+    expect(await screen.findByText('SNL-GT-2026-11-0014')).toBeInTheDocument();
 
     // Validation inside completion days dialog + Cancel button
     await user.click(
-      screen.getByRole('button', { name: /edit completion days for rdx-gt-2026-11-0014/i }),
+      screen.getByRole('button', { name: /edit completion days for snl-gt-2026-11-0014/i }),
     );
     const dialog = screen.getByRole('dialog');
     const input = within(dialog).getByLabelText(/completion days/i);

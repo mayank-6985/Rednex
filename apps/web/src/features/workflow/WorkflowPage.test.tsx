@@ -1,4 +1,4 @@
-import { validateAndApplyReorder } from '@rednex/contracts';
+import { validateAndApplyReorder } from '@sanolet/contracts';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -29,7 +29,7 @@ describe('WorkflowPage dynamic sequence & parallel locking', () => {
     const { container } = renderWorkflowWithSidebar();
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /process workflow/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /process builder/i })).toBeInTheDocument();
     });
     expect(screen.getByTestId('stage-row-pis')).toHaveAttribute('draggable', 'true');
     expect(screen.getByTestId('stage-row-dispatched')).toHaveAttribute('draggable', 'false');
@@ -129,7 +129,7 @@ describe('WorkflowPage dynamic sequence & parallel locking', () => {
 
     // Wait for queued reorder API calls to finish so in-flight MSW handlers don't leak across tests
     await waitFor(() => {
-      expect(screen.queryByText(/syncing sequence/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/syncing/i)).not.toBeInTheDocument();
     });
   });
 
@@ -233,5 +233,247 @@ describe('WorkflowPage dynamic sequence & parallel locking', () => {
       expect(screen.getByRole('status')).toHaveTextContent(/updated completion days for pis/i);
     });
     expect(screen.getByRole('spinbutton', { name: /completion days for pis/i })).toHaveValue(10);
+  });
+
+  it('shows empty state when no processes exist and creates a custom process with all 7 field types', async () => {
+    const user = userEvent.setup({ delay: null });
+    const { mockState } = await import('@/tests/msw/mockDb');
+    mockState.stages = [];
+    mockState.orders = [];
+
+    const { container } = renderWorkflowWithSidebar();
+    expect(await screen.findByText(/no processes configured yet/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /create your first process/i }));
+    const dialog = screen.getByRole('dialog');
+    await user.type(within(dialog).getByLabelText(/process name/i), 'Granulation Check');
+    await user.type(
+      within(dialog).getByLabelText(/short description/i),
+      'Blend and moisture check',
+    );
+
+    const fieldDefs: Array<{
+      label: string;
+      type: string;
+      required?: boolean;
+      options?: string[];
+    }> = [
+      { label: 'Operator Name', type: 'text', required: true },
+      { label: 'Moisture Percent', type: 'number', required: true },
+      { label: 'Status', type: 'select', required: true, options: ['Pass', 'Hold'] },
+      { label: 'Checks Done', type: 'multi_select', required: false, options: ['Sieve', 'Blend'] },
+      { label: 'Check Date', type: 'date', required: true },
+      { label: 'Approved', type: 'boolean', required: true },
+      { label: 'Remarks', type: 'textarea', required: false },
+    ];
+
+    for (let i = 0; i < fieldDefs.length; i += 1) {
+      const def = fieldDefs[i]!;
+      await user.click(within(dialog).getByRole('button', { name: /add field/i }));
+      const fieldCard = within(dialog).getByTestId(`builder-field-${i}`);
+      await user.type(within(fieldCard).getByLabelText(/field label/i), def.label);
+      await user.selectOptions(within(fieldCard).getByLabelText(/input type/i), def.type);
+      if (def.required) {
+        await user.click(within(fieldCard).getByRole('checkbox', { name: /mandatory field/i }));
+      }
+      if (def.options) {
+        for (const opt of def.options) {
+          await user.type(
+            within(fieldCard).getByLabelText(new RegExp(`new option for field ${i + 1}`, 'i')),
+            opt,
+          );
+          await user.click(
+            within(fieldCard).getByRole('button', {
+              name: new RegExp(`add option to field ${i + 1}`, 'i'),
+            }),
+          );
+        }
+      }
+    }
+
+    // Live preview reflects all 7 custom fields immediately
+    expect(within(dialog).getByText('Live Form Preview')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/operator name/i)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/moisture percent/i)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/^status/i)).toBeInTheDocument();
+    expect(within(dialog).getByRole('checkbox', { name: 'Sieve' })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/check date/i)).toBeInTheDocument();
+    expect(within(dialog).getByRole('group', { name: /approved/i })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/remarks/i)).toBeInTheDocument();
+
+    const a11yResults = await axe(container);
+    expect(a11yResults).toHaveNoViolations();
+
+    await user.click(within(dialog).getByRole('button', { name: /^create process$/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId('stage-row-granulation_check')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('stage-row-granulation_check')).toHaveTextContent('7 fields');
+  });
+
+  it('edits a process, blocks deleting a referenced process (archiving instead & restoring), and deletes an unused process', async () => {
+    const user = userEvent.setup({ delay: null });
+    const { mockState } = await import('@/tests/msw/mockDb');
+    // Ensure a fresh unreferenced stage exists for hard delete
+    mockState.stages.splice(mockState.stages.length - 1, 0, {
+      id: '65e000000000000000000099',
+      key: 'temp_check',
+      label: 'Temp Check',
+      description: '',
+      sequence: 8,
+      displayOrder: 8,
+      isParallel: false,
+      parallelGroupId: null,
+      isSequenceLocked: false,
+      isSystem: false,
+      isTerminal: false,
+      isActive: true,
+      showInSidebar: true,
+      sidebarPath: '/orders?stage=temp_check',
+      requiredPermission: 'temp_check:read',
+      colorToken: 'sky',
+      targetDays: 2,
+      fields: [],
+      version: 0,
+    });
+    mockState.stages[mockState.stages.length - 1]!.displayOrder = 9;
+    mockState.stages[mockState.stages.length - 1]!.sequence = 9;
+
+    renderWorkflowWithSidebar();
+    await screen.findByTestId('stage-row-artwork');
+
+    // Edit Artwork label
+    await user.click(screen.getByRole('button', { name: /^edit artwork$/i }));
+    const editDialog = screen.getByRole('dialog');
+    const nameInput = within(editDialog).getByLabelText(/process name/i);
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Artwork Review');
+    await user.click(within(editDialog).getByRole('button', { name: /save changes/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId('stage-row-artwork')).toHaveTextContent('Artwork Review');
+    });
+
+    // Attempt to delete Artwork Review (referenced by seeded order) -> blocked, archive offered
+    await user.click(screen.getByRole('button', { name: /^delete artwork review$/i }));
+    const blockedDialog = screen.getByRole('dialog');
+    expect(within(blockedDialog).getByText(/cannot delete/i)).toBeInTheDocument();
+    await user.click(within(blockedDialog).getByRole('button', { name: /archive instead/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId('archived-stage-artwork')).toBeInTheDocument();
+    });
+
+    // Restore archived process
+    await user.click(
+      within(screen.getByTestId('archived-stage-artwork')).getByRole('button', {
+        name: /restore/i,
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('stage-row-artwork')).toBeInTheDocument();
+    });
+
+    // Hard-delete unused process
+    await user.click(screen.getByRole('button', { name: /^delete temp check$/i }));
+    const deleteDialog = screen.getByRole('dialog');
+    await user.click(within(deleteDialog).getByRole('button', { name: /^cancel$/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /^delete temp check$/i }));
+    const deleteDialogAgain = screen.getByRole('dialog');
+    await user.click(
+      within(deleteDialogAgain).getByRole('button', { name: /delete permanently/i }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByTestId('stage-row-temp_check')).not.toBeInTheDocument();
+    });
+  });
+
+  it('exercises ProcessEditorDialog field reordering, options editing, validation errors, preview input, and inline SLA guard', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderWorkflowWithSidebar();
+    await screen.findByTestId('stage-row-pis');
+
+    // Invalid inline completion days triggers alert without calling API
+    const pisDaysInput = screen.getByRole('spinbutton', { name: /completion days for pis/i });
+    await user.clear(pisDaysInput);
+    await user.type(pisDaysInput, '400');
+    await user.click(screen.getByRole('button', { name: /save days for pis/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/between 1 and 365/i);
+
+    await user.click(screen.getByRole('button', { name: /create process/i }));
+    const dialog = screen.getByRole('dialog');
+
+    // Validation error for empty process name
+    await user.click(within(dialog).getByRole('button', { name: /^create process$/i }));
+    expect(within(dialog).getByRole('alert')).toBeInTheDocument();
+
+    await user.type(within(dialog).getByLabelText(/process name/i), 'Coating Stage');
+    await user.click(within(dialog).getByRole('button', { name: /color emerald/i }));
+    await user.click(within(dialog).getByRole('checkbox', { name: /show in sidebar navigation/i }));
+
+    // Invalid SLA target days caught locally
+    const slaInput = within(dialog).getByLabelText(/target completion days/i);
+    await user.clear(slaInput);
+    await user.type(slaInput, '999');
+    await user.click(within(dialog).getByRole('button', { name: /^create process$/i }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/between 1 and 365/i);
+    await user.clear(slaInput);
+    await user.type(slaInput, '3');
+
+    // Add 3 fields: text, select (test Enter key, duplicate ignored, remove option), temp field (move & remove)
+    await user.click(within(dialog).getByRole('button', { name: /add field/i }));
+    const f1 = within(dialog).getByTestId('builder-field-0');
+    await user.type(within(f1).getByLabelText(/field label/i), 'Pan Operator');
+    await user.type(within(f1).getByLabelText(/placeholder/i), 'Enter name');
+
+    await user.click(within(dialog).getByRole('button', { name: /add field/i }));
+    const f2 = within(dialog).getByTestId('builder-field-1');
+    await user.type(within(f2).getByLabelText(/field label/i), 'Finish Type');
+    await user.selectOptions(within(f2).getByLabelText(/input type/i), 'select');
+
+    // Submit with 0 dropdown options triggers validation error
+    await user.click(within(dialog).getByRole('button', { name: /^create process$/i }));
+    expect(within(dialog).getByRole('alert')).toBeInTheDocument();
+
+    const optInput = within(f2).getByLabelText(/new option for field 2/i);
+    await user.type(optInput, 'Gloss{Enter}');
+    await user.type(optInput, 'gloss{Enter}'); // duplicate ignored
+    await user.type(optInput, 'Matte{Enter}');
+    await user.type(optInput, 'TempOpt{Enter}');
+    await user.click(within(f2).getByRole('button', { name: /remove option tempopt/i }));
+    expect(within(f2).queryByText('TempOpt')).not.toBeInTheDocument();
+
+    // Move field 2 up, then back down, then remove an extra field
+    await user.click(within(f2).getByRole('button', { name: /move field 2 up/i }));
+    expect(
+      within(within(dialog).getByTestId('builder-field-0')).getByLabelText(/field label/i),
+    ).toHaveValue('Finish Type');
+    await user.click(
+      within(within(dialog).getByTestId('builder-field-0')).getByRole('button', {
+        name: /move field 1 down/i,
+      }),
+    );
+
+    await user.click(within(dialog).getByRole('button', { name: /add field/i }));
+    await user.click(
+      within(within(dialog).getByTestId('builder-field-2')).getByRole('button', {
+        name: /remove field 3/i,
+      }),
+    );
+    expect(within(dialog).queryByTestId('builder-field-2')).not.toBeInTheDocument();
+
+    // Type inside live preview to exercise preview state handler
+    await user.type(within(dialog).getByLabelText(/pan operator/i), 'Suresh');
+    expect(within(dialog).getByLabelText(/pan operator/i)).toHaveValue('Suresh');
+
+    // Toggle terminal flag and cancel dialog
+    await user.click(within(dialog).getByRole('checkbox', { name: /final stage/i }));
+    expect(within(dialog).getByLabelText(/target completion days/i)).toBeDisabled();
+    await user.click(within(dialog).getByRole('button', { name: /^cancel$/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
   });
 });

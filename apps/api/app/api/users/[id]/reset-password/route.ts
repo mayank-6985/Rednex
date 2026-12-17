@@ -1,4 +1,4 @@
-import { ObjectIdStringSchema, PERMISSIONS } from '@rednex/contracts';
+import { ObjectIdStringSchema, PERMISSIONS } from '@sanolet/contracts';
 import { AppError } from '@/lib/errors';
 import { jsonOk } from '@/middleware/security';
 import { createPreflightHandler, withAuth } from '@/middleware/withAuth';

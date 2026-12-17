@@ -1,5 +1,5 @@
 import mongoose, { type FilterQuery, type Model, Schema, type Types } from 'mongoose';
-import { type PlantScope, type UserDto, type UserStatus } from '@rednex/contracts';
+import { type PlantScope, type UserDto, type UserStatus } from '@sanolet/contracts';
 import { type RoleDoc } from './role.repository';
 
 export interface UserDoc {

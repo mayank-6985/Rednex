@@ -3,7 +3,7 @@ import {
   AuthSessionDtoSchema,
   type ChangePasswordRequest,
   type LoginRequest,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { z } from 'zod';
 import { apiRequest, setCsrfToken } from '@/shared/api/apiClient';
 

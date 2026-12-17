@@ -3,7 +3,7 @@ import {
   type ChangePasswordRequest,
   type LoginRequest,
   resolveEffectivePermissions,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import {
   generateCsrfToken,
   generateSessionToken,

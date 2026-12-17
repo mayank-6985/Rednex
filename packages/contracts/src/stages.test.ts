@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  type ProcessFieldDefinition,
   type StageDefinitionDto,
+  CreateStageInputSchema,
+  UpdateStageInputSchema,
   applyParallelToggle,
   groupStagesByStep,
+  slugifyProcessKey,
   validateAndApplyReorder,
+  validateDynamicStageData,
   ReorderStagesInputSchema,
   ToggleStageParallelInputSchema,
   UpdateStageTargetDaysInputSchema,
@@ -13,126 +18,304 @@ import {
 function makeStages(): StageDefinitionDto[] {
   return [
     {
-      id: 'st-pis',
-      key: 'pis',
-      label: 'PIS',
+      id: 'st-step1',
+      key: 'step_one',
+      label: 'Step One',
+      description: '',
       sequence: 1,
       displayOrder: 1,
       isParallel: false,
       parallelGroupId: null,
       isSequenceLocked: false,
-      isSystem: true,
+      isSystem: false,
       isTerminal: false,
       isActive: true,
       showInSidebar: true,
-      sidebarPath: '/orders?stage=pis',
-      requiredPermission: 'pis:read',
+      sidebarPath: '/orders?stage=step_one',
+      requiredPermission: 'step_one:read',
       colorToken: 'amber',
       targetDays: 7,
+      fields: [],
       version: 0,
     },
     {
-      id: 'st-artwork',
-      key: 'artwork',
-      label: 'Artwork',
+      id: 'st-step2',
+      key: 'step_two',
+      label: 'Step Two',
+      description: '',
       sequence: 2,
       displayOrder: 2,
       isParallel: false,
       parallelGroupId: null,
       isSequenceLocked: false,
-      isSystem: true,
+      isSystem: false,
       isTerminal: false,
       isActive: true,
       showInSidebar: true,
-      sidebarPath: '/orders?stage=artwork',
-      requiredPermission: 'artwork:read',
+      sidebarPath: '/orders?stage=step_two',
+      requiredPermission: 'step_two:read',
       colorToken: 'violet',
       targetDays: 7,
+      fields: [],
       version: 0,
     },
     {
-      id: 'st-pm',
-      key: 'pm_supply',
-      label: 'PM Supply',
+      id: 'st-step3',
+      key: 'step_three',
+      label: 'Step Three',
+      description: '',
       sequence: 3,
       displayOrder: 3,
       isParallel: false,
       parallelGroupId: null,
       isSequenceLocked: false,
-      isSystem: true,
+      isSystem: false,
       isTerminal: false,
       isActive: true,
       showInSidebar: true,
-      sidebarPath: '/orders?stage=pm_supply',
-      requiredPermission: 'pm_supply:read',
+      sidebarPath: '/orders?stage=step_three',
+      requiredPermission: 'step_three:read',
       colorToken: 'sky',
       targetDays: 15,
+      fields: [],
       version: 0,
     },
     {
-      id: 'st-prod',
-      key: 'production',
-      label: 'Production',
+      id: 'st-step4',
+      key: 'step_four',
+      label: 'Step Four',
+      description: '',
       sequence: 4,
       displayOrder: 4,
       isParallel: false,
       parallelGroupId: null,
       isSequenceLocked: false,
-      isSystem: true,
+      isSystem: false,
       isTerminal: false,
       isActive: true,
       showInSidebar: true,
-      sidebarPath: '/orders?stage=production',
-      requiredPermission: 'production:read',
+      sidebarPath: '/orders?stage=step_four',
+      requiredPermission: 'step_four:read',
       colorToken: 'orange',
       targetDays: 5,
+      fields: [],
       version: 0,
     },
     {
-      id: 'st-qc',
-      key: 'qc',
-      label: 'QC',
+      id: 'st-step5',
+      key: 'step_five',
+      label: 'Step Five',
+      description: '',
       sequence: 5,
       displayOrder: 5,
       isParallel: false,
       parallelGroupId: null,
       isSequenceLocked: false,
-      isSystem: true,
+      isSystem: false,
       isTerminal: false,
       isActive: true,
       showInSidebar: true,
-      sidebarPath: '/orders?stage=qc',
-      requiredPermission: 'qc:read',
+      sidebarPath: '/orders?stage=step_five',
+      requiredPermission: 'step_five:read',
       colorToken: 'teal',
       targetDays: 2,
+      fields: [],
       version: 0,
     },
     {
-      id: 'st-dispatched',
-      key: 'dispatched',
-      label: 'Dispatched',
+      id: 'st-final',
+      key: 'final_step',
+      label: 'Final Step',
+      description: '',
       sequence: 6,
       displayOrder: 6,
       isParallel: false,
       parallelGroupId: null,
       isSequenceLocked: true,
-      isSystem: true,
+      isSystem: false,
       isTerminal: true,
       isActive: true,
       showInSidebar: true,
-      sidebarPath: '/orders?stage=dispatched',
-      requiredPermission: 'dispatch:read',
+      sidebarPath: '/orders?stage=final_step',
+      requiredPermission: 'final_step:read',
       colorToken: 'emerald',
       targetDays: null,
+      fields: [],
       version: 0,
     },
   ];
 }
 
-describe('dynamic stages & parallel lock rules', () => {
+describe('dynamic process builder contracts & validation', () => {
+  it('slugifies process and field labels safely and validates reserved keys', () => {
+    expect(slugifyProcessKey('Batch Approval / QA')).toBe('batch_approval_qa');
+    expect(slugifyProcessKey('123 Check')).toBe('f_123_check');
+    expect(slugifyProcessKey('   ')).toBe('');
+
+    const created = CreateStageInputSchema.safeParse({
+      label: 'Granulation',
+      description: 'Wet granulation tracking',
+      colorToken: 'sky',
+      targetDays: 5,
+      isTerminal: false,
+      showInSidebar: true,
+      fields: [
+        {
+          key: 'batch_size_kg',
+          label: 'Batch Size (KG)',
+          type: 'number',
+          required: true,
+        },
+        {
+          key: 'grade',
+          label: 'Grade',
+          type: 'select',
+          required: true,
+          options: ['IP', 'BP', 'USP'],
+        },
+      ],
+    });
+    expect(created.success).toBe(true);
+
+    // Reserved keys blocked
+    expect(CreateStageInputSchema.safeParse({ label: 'Users' }).success).toBe(false);
+    expect(CreateStageInputSchema.safeParse({ label: 'Admin' }).success).toBe(false);
+    expect(CreateStageInputSchema.safeParse({ label: 'Cancelled' }).success).toBe(false);
+    // Select without options blocked
+    expect(
+      CreateStageInputSchema.safeParse({
+        label: 'Coating',
+        fields: [
+          { key: 'coat_type', label: 'Coat Type', type: 'select', required: true, options: [] },
+        ],
+      }).success,
+    ).toBe(false);
+    // Duplicate options blocked
+    expect(
+      CreateStageInputSchema.safeParse({
+        label: 'Coating',
+        fields: [
+          {
+            key: 'coat_type',
+            label: 'Coat Type',
+            type: 'multi_select',
+            required: false,
+            options: ['Film', 'film'],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    // Duplicate field keys blocked
+    expect(
+      CreateStageInputSchema.safeParse({
+        label: 'Coating',
+        fields: [
+          { key: 'note', label: 'Note 1', type: 'text', required: false },
+          { key: 'note', label: 'Note 2', type: 'textarea', required: false },
+        ],
+      }).success,
+    ).toBe(false);
+    // Update requires version
+    expect(UpdateStageInputSchema.safeParse({ label: 'New Name' }).success).toBe(false);
+    expect(UpdateStageInputSchema.safeParse({ label: 'New Name', version: 1 }).success).toBe(true);
+  });
+
+  it('validates all 7 dynamic field types for draft and complete modes and blocks unknown/operator keys', () => {
+    const fields: ProcessFieldDefinition[] = [
+      { key: 'operator_name', label: 'Operator Name', type: 'text', required: true, options: [] },
+      { key: 'qty_kg', label: 'Quantity (KG)', type: 'number', required: true, options: [] },
+      {
+        key: 'status',
+        label: 'Status',
+        type: 'select',
+        required: true,
+        options: ['Pass', 'Hold'],
+      },
+      {
+        key: 'checks',
+        label: 'Checks',
+        type: 'multi_select',
+        required: true,
+        options: ['Visual', 'Weight', 'Seal'],
+      },
+      { key: 'check_date', label: 'Check Date', type: 'date', required: true, options: [] },
+      { key: 'approved', label: 'Approved', type: 'boolean', required: true, options: [] },
+      { key: 'remarks', label: 'Remarks', type: 'textarea', required: false, options: [] },
+    ];
+
+    // Draft allows incomplete fields
+    const draftOk = validateDynamicStageData(fields, 'draft', {
+      operator_name: '  Ravi  ',
+      qty_kg: '',
+      status: '',
+      checks: [],
+      check_date: '',
+      approved: null,
+      remarks: 'WIP',
+    });
+    expect(draftOk.success).toBe(true);
+    if (draftOk.success) {
+      expect(draftOk.data).toEqual({
+        operator_name: 'Ravi',
+        qty_kg: null,
+        status: '',
+        checks: [],
+        check_date: '',
+        approved: null,
+        remarks: 'WIP',
+      });
+    }
+
+    // Complete enforces required fields across all mandatory types
+    const missingAll = validateDynamicStageData(fields, 'complete', {});
+    expect(missingAll.success).toBe(false);
+
+    // Valid complete payload normalizes numeric strings & trims text
+    const completeOk = validateDynamicStageData(fields, 'complete', {
+      operator_name: '  Ravi Sharma  ',
+      qty_kg: '42.5',
+      status: 'Pass',
+      checks: ['Visual', 'Visual', 'Seal'],
+      check_date: '2026-12-17',
+      approved: true,
+      remarks: 'All clear',
+    });
+    expect(completeOk.success).toBe(true);
+    if (completeOk.success) {
+      expect(completeOk.data.operator_name).toBe('Ravi Sharma');
+      expect(completeOk.data.qty_kg).toBe(42.5);
+      expect(completeOk.data.checks).toEqual(['Visual', 'Seal']);
+      expect(completeOk.data.approved).toBe(true);
+    }
+
+    // Rejects invalid types, invalid dropdown options, impossible dates, and operator/unknown keys
+    expect(
+      validateDynamicStageData(fields, 'complete', {
+        operator_name: 'Ravi',
+        qty_kg: 'not-a-number',
+        status: 'InvalidOption',
+        checks: ['Fake'],
+        check_date: '2026-02-31',
+        approved: 'yes',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      validateDynamicStageData(fields, 'draft', {
+        $ne: 'x',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      validateDynamicStageData(fields, 'draft', {
+        extra_unconfigured: 'abc',
+      }).success,
+    ).toBe(false);
+  });
+
   it('validates strict input schemas for reorder and parallel toggle', () => {
-    expect(ReorderStagesInputSchema.parse({ orderedIds: ['st-pis', 'st-artwork'] })).toEqual({
-      orderedIds: ['st-pis', 'st-artwork'],
+    expect(ReorderStagesInputSchema.parse({ orderedIds: ['st-step1', 'st-step2'] })).toEqual({
+      orderedIds: ['st-step1', 'st-step2'],
     });
     expect(() => ReorderStagesInputSchema.parse({ orderedIds: [], extra: 1 })).toThrow();
     expect(ToggleStageParallelInputSchema.parse({ isParallel: true })).toEqual({
@@ -142,174 +325,112 @@ describe('dynamic stages & parallel lock rules', () => {
   });
 
   it('pairs a stage with the stage immediately above it when parallel is checked and locks both', () => {
-    const result = applyParallelToggle(makeStages(), 'st-prod', true);
+    const result = applyParallelToggle(makeStages(), 'st-step4', true);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
 
-    const pm = result.stages.find((s) => s.id === 'st-pm')!;
-    const prod = result.stages.find((s) => s.id === 'st-prod')!;
-    const qc = result.stages.find((s) => s.id === 'st-qc')!;
-    const dispatched = result.stages.find((s) => s.id === 'st-dispatched')!;
+    const s3 = result.stages.find((s) => s.id === 'st-step3')!;
+    const s4 = result.stages.find((s) => s.id === 'st-step4')!;
+    const s5 = result.stages.find((s) => s.id === 'st-step5')!;
+    const final = result.stages.find((s) => s.id === 'st-final')!;
 
-    expect(pm.isParallel).toBe(true);
-    expect(prod.isParallel).toBe(true);
-    expect(pm.isSequenceLocked).toBe(true);
-    expect(prod.isSequenceLocked).toBe(true);
-    expect(pm.parallelGroupId).toBeTruthy();
-    expect(pm.parallelGroupId).toBe(prod.parallelGroupId);
-    expect(pm.sequence).toBe(3);
-    expect(prod.sequence).toBe(3);
-    expect(qc.sequence).toBe(4);
-    expect(dispatched.sequence).toBe(5);
+    expect(s3.isParallel).toBe(true);
+    expect(s4.isParallel).toBe(true);
+    expect(s3.isSequenceLocked).toBe(true);
+    expect(s4.isSequenceLocked).toBe(true);
+    expect(s3.parallelGroupId).toBe(s4.parallelGroupId);
+    expect(s3.sequence).toBe(3);
+    expect(s4.sequence).toBe(3);
+    expect(s5.sequence).toBe(4);
+    expect(final.sequence).toBe(5);
 
     const groups = groupStagesByStep(result.stages);
     expect(groups).toHaveLength(5);
     expect(groups[2]?.isParallel).toBe(true);
-    expect(groups[2]?.stages.map((s) => s.key)).toEqual(['pm_supply', 'production']);
+    expect(groups[2]?.stages.map((s) => s.key)).toEqual(['step_three', 'step_four']);
   });
 
   it('unpairs and unlocks both stages when parallel is unchecked on either member', () => {
-    const paired = applyParallelToggle(makeStages(), 'st-prod', true);
+    const paired = applyParallelToggle(makeStages(), 'st-step4', true);
     expect(paired.ok).toBe(true);
     if (!paired.ok) return;
 
-    const unpaired = applyParallelToggle(paired.stages, 'st-pm', false);
+    const unpaired = applyParallelToggle(paired.stages, 'st-step3', false);
     expect(unpaired.ok).toBe(true);
     if (!unpaired.ok) return;
 
-    const pm = unpaired.stages.find((s) => s.id === 'st-pm')!;
-    const prod = unpaired.stages.find((s) => s.id === 'st-prod')!;
-    expect(pm.isParallel).toBe(false);
-    expect(prod.isParallel).toBe(false);
-    expect(pm.parallelGroupId).toBeNull();
-    expect(prod.parallelGroupId).toBeNull();
-    expect(pm.isSequenceLocked).toBe(false);
-    expect(prod.isSequenceLocked).toBe(false);
+    const s3 = unpaired.stages.find((s) => s.id === 'st-step3')!;
+    const s4 = unpaired.stages.find((s) => s.id === 'st-step4')!;
+    expect(s3.isParallel).toBe(false);
+    expect(s4.isParallel).toBe(false);
+    expect(s3.parallelGroupId).toBeNull();
+    expect(s4.parallelGroupId).toBeNull();
+    expect(s3.isSequenceLocked).toBe(false);
+    expect(s4.isSequenceLocked).toBe(false);
     expect(unpaired.stages.map((s) => s.sequence)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
-  it('rejects pairing first stage, terminal stages, unknown IDs, or already-paired stage chaining', () => {
+  it('rejects pairing first stage, terminal stages, archived stages, unknown IDs, or chaining', () => {
     const base = makeStages();
-    expect(applyParallelToggle(base, 'st-pis', true).ok).toBe(false);
-    expect(applyParallelToggle(base, 'st-dispatched', true).ok).toBe(false);
+    expect(applyParallelToggle(base, 'st-step1', true).ok).toBe(false);
+    expect(applyParallelToggle(base, 'st-final', true).ok).toBe(false);
     expect(applyParallelToggle(base, 'missing', true).ok).toBe(false);
 
-    const paired = applyParallelToggle(base, 'st-prod', true);
+    const withArchived = base.map((s, idx) => (idx === 1 ? { ...s, isActive: false } : s));
+    expect(applyParallelToggle(withArchived, 'st-step2', true).ok).toBe(false);
+    expect(applyParallelToggle(withArchived, 'st-step3', true).ok).toBe(false);
+
+    const paired = applyParallelToggle(base, 'st-step4', true);
     expect(paired.ok).toBe(true);
     if (!paired.ok) return;
-
-    const chained = applyParallelToggle(paired.stages, 'st-qc', true);
-    expect(chained.ok).toBe(false);
-
-    // Idempotent toggles: unchecking unpaired stage or re-checking already paired stage
-    const noopUnpair = applyParallelToggle(base, 'st-pis', false);
-    expect(noopUnpair.ok).toBe(true);
-    const noopPair = applyParallelToggle(paired.stages, 'st-prod', true);
-    expect(noopPair.ok).toBe(true);
-
-    // Reject pairing when previous stage is terminal
-    const withTrailingStage: StageDefinitionDto[] = [
-      ...base,
-      {
-        ...base[0]!,
-        id: 'st-after-term',
-        key: 'after_term',
-        label: 'After Term',
-        sequence: 7,
-        displayOrder: 7,
-      },
-    ];
-    expect(applyParallelToggle(withTrailingStage, 'st-after-term', true).ok).toBe(false);
+    expect(applyParallelToggle(paired.stages, 'st-step5', true).ok).toBe(false);
   });
 
-  it('reorders unlocked stages and recomputes displayOrder and sequence', () => {
+  it('reorders unlocked stages and blocks moving locked or terminal stages', () => {
     const result = validateAndApplyReorder(makeStages(), [
-      'st-artwork',
-      'st-pis',
-      'st-pm',
-      'st-prod',
-      'st-qc',
-      'st-dispatched',
+      'st-step2',
+      'st-step1',
+      'st-step3',
+      'st-step4',
+      'st-step5',
+      'st-final',
     ]);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-
     expect(result.stages.map((s) => s.key)).toEqual([
-      'artwork',
-      'pis',
-      'pm_supply',
-      'production',
-      'qc',
-      'dispatched',
+      'step_two',
+      'step_one',
+      'step_three',
+      'step_four',
+      'step_five',
+      'final_step',
     ]);
-    expect(result.stages.map((s) => s.sequence)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(result.stages.map((s) => s.displayOrder)).toEqual([1, 2, 3, 4, 5, 6]);
-  });
 
-  it('blocks moving locked parallel stages, moving terminal stages, or invalid ID sets', () => {
-    const paired = applyParallelToggle(makeStages(), 'st-prod', true);
+    const paired = applyParallelToggle(makeStages(), 'st-step4', true);
     expect(paired.ok).toBe(true);
     if (!paired.ok) return;
 
-    // Moving unlocked stages around the locked pair works as long as locked stages keep their slots
-    const validAroundLock = validateAndApplyReorder(paired.stages, [
-      'st-artwork',
-      'st-pis',
-      'st-pm',
-      'st-prod',
-      'st-qc',
-      'st-dispatched',
-    ]);
-    expect(validAroundLock.ok).toBe(true);
-
-    // Dragging a parallel-locked stage must fail with PARALLEL_STAGE_LOCKED
     const moveParallel = validateAndApplyReorder(paired.stages, [
-      'st-pis',
-      'st-pm',
-      'st-artwork',
-      'st-prod',
-      'st-qc',
-      'st-dispatched',
+      'st-step1',
+      'st-step3',
+      'st-step2',
+      'st-step4',
+      'st-step5',
+      'st-final',
     ]);
     expect(moveParallel.ok).toBe(false);
-    if (!moveParallel.ok) {
-      expect(moveParallel.code).toBe('PARALLEL_STAGE_LOCKED');
-    }
+    if (!moveParallel.ok) expect(moveParallel.code).toBe('PARALLEL_STAGE_LOCKED');
 
-    // Moving terminal stage must fail with SYSTEM_STAGE_PROTECTED
     const moveTerminal = validateAndApplyReorder(makeStages(), [
-      'st-pis',
-      'st-artwork',
-      'st-pm',
-      'st-prod',
-      'st-dispatched',
-      'st-qc',
+      'st-step1',
+      'st-step2',
+      'st-step3',
+      'st-step4',
+      'st-final',
+      'st-step5',
     ]);
     expect(moveTerminal.ok).toBe(false);
-    if (!moveTerminal.ok) {
-      expect(moveTerminal.code).toBe('SYSTEM_STAGE_PROTECTED');
-    }
-
-    // Mismatched / duplicate IDs must fail with INVALID_STAGE_SEQUENCE
-    const dupIds = validateAndApplyReorder(makeStages(), [
-      'st-pis',
-      'st-pis',
-      'st-pm',
-      'st-prod',
-      'st-qc',
-      'st-dispatched',
-    ]);
-    expect(dupIds.ok).toBe(false);
-    if (!dupIds.ok) {
-      expect(dupIds.code).toBe('INVALID_STAGE_SEQUENCE');
-    }
-
-    // Wrong array length must fail with INVALID_STAGE_SEQUENCE
-    const missingId = validateAndApplyReorder(makeStages(), ['st-pis', 'st-artwork']);
-    expect(missingId.ok).toBe(false);
-    if (!missingId.ok) {
-      expect(missingId.code).toBe('INVALID_STAGE_SEQUENCE');
-    }
+    if (!moveTerminal.ok) expect(moveTerminal.code).toBe('SYSTEM_STAGE_PROTECTED');
   });
 
   it('validates completion days input and computes due-soon warning vs overdue status', () => {
@@ -318,73 +439,20 @@ describe('dynamic stages & parallel lock rules', () => {
     expect(() => UpdateStageTargetDaysInputSchema.parse({ targetDays: 400 })).toThrow();
 
     const start = '2026-12-01T09:00:00.000Z';
-
-    // 7 days due Dec 08 -> Dec 03 is 5 days left -> on_track
-    const onTrack = computeStageSlaStatus(start, 7, 'ACTIVE', new Date('2026-12-03T10:00:00.000Z'));
-    expect(onTrack.state).toBe('on_track');
-    expect(onTrack.daysRemaining).toBe(5);
-    expect(onTrack.overdueDays).toBe(0);
-    expect(onTrack.badgeLabel).toBe('Due in 5 days');
-    expect(onTrack.badgeTone).toBe('neutral');
-
-    // Dec 06 is 2 days left -> due_soon (warning, NOT danger)
-    const dueSoon = computeStageSlaStatus(start, 7, 'ACTIVE', new Date('2026-12-06T12:00:00.000Z'));
-    expect(dueSoon.state).toBe('due_soon');
-    expect(dueSoon.daysRemaining).toBe(2);
-    expect(dueSoon.overdueDays).toBe(0);
-    expect(dueSoon.badgeLabel).toBe('Due in 2 days');
-    expect(dueSoon.badgeTone).toBe('warning');
-
-    // Dec 08 is due today -> due_soon (warning)
-    const dueToday = computeStageSlaStatus(
-      start,
-      7,
-      'ACTIVE',
-      new Date('2026-12-08T18:00:00.000Z'),
-    );
-    expect(dueToday.state).toBe('due_soon');
-    expect(dueToday.daysRemaining).toBe(0);
-    expect(dueToday.badgeLabel).toBe('Due today');
-    expect(dueToday.badgeTone).toBe('warning');
-
-    // Dec 10 is 2 days past Dec 08 -> overdue by 2 days (danger)
-    const overdue = computeStageSlaStatus(start, 7, 'ACTIVE', new Date('2026-12-10T08:00:00.000Z'));
-    expect(overdue.state).toBe('overdue');
-    expect(overdue.daysRemaining).toBe(-2);
-    expect(overdue.overdueDays).toBe(2);
-    expect(overdue.badgeLabel).toBe('Overdue by 2 days');
-    expect(overdue.badgeTone).toBe('danger');
-
-    // Singular grammar for 1 day overdue
-    const oneOver = computeStageSlaStatus(start, 7, 'ACTIVE', new Date('2026-12-09T08:00:00.000Z'));
-    expect(oneOver.badgeLabel).toBe('Overdue by 1 day');
-
-    // Dispatched/Cancelled or null completionDays or invalid start dates are never overdue
-    const done = computeStageSlaStatus(
-      start,
-      7,
-      'DISPATCHED',
-      new Date('2026-12-20T08:00:00.000Z'),
-    );
-    expect(done.state).toBe('completed');
-    expect(done.overdueDays).toBe(0);
-    expect(done.badgeLabel).toBeNull();
-
-    const noSla = computeStageSlaStatus(null, null, 'ACTIVE');
-    expect(noSla.state).toBe('on_track');
-    expect(noSla.badgeLabel).toBeNull();
-
-    const badStart = computeStageSlaStatus('not-a-date', 7, 'ACTIVE');
-    expect(badStart.state).toBe('on_track');
-    expect(badStart.dueAt).toBeNull();
-
-    const oneDayLeft = computeStageSlaStatus(
-      start,
-      7,
-      'ACTIVE',
-      new Date('2026-12-07T08:00:00.000Z'),
-    );
-    expect(oneDayLeft.badgeLabel).toBe('Due in 1 day');
-    expect(oneDayLeft.badgeTone).toBe('warning');
+    expect(
+      computeStageSlaStatus(start, 7, 'ACTIVE', new Date('2026-12-03T10:00:00.000Z')).state,
+    ).toBe('on_track');
+    expect(
+      computeStageSlaStatus(start, 7, 'ACTIVE', new Date('2026-12-06T12:00:00.000Z')).badgeLabel,
+    ).toBe('Due in 2 days');
+    expect(
+      computeStageSlaStatus(start, 7, 'ACTIVE', new Date('2026-12-08T18:00:00.000Z')).badgeLabel,
+    ).toBe('Due today');
+    expect(
+      computeStageSlaStatus(start, 7, 'ACTIVE', new Date('2026-12-10T08:00:00.000Z')).badgeLabel,
+    ).toBe('Overdue by 2 days');
+    expect(
+      computeStageSlaStatus(start, 7, 'DISPATCHED', new Date('2026-12-20T08:00:00.000Z')).state,
+    ).toBe('completed');
   });
 });

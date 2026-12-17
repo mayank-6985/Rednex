@@ -7,7 +7,7 @@ import {
   type RoleDto,
   type UserDto,
   type UserSortBy,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import type { z } from 'zod';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table';
@@ -286,7 +286,7 @@ function CreateUserDialog({
               id="create-email"
               type="email"
               {...form.register('email')}
-              placeholder="kavya.rao@rednexpharma.com"
+              placeholder="kavya.rao@sanolet.com"
             />
             {form.formState.errors.email && (
               <p className="text-xs text-danger">{form.formState.errors.email.message}</p>
@@ -575,7 +575,7 @@ export function UsersPage() {
         <div
           role={feedback.type === 'error' ? 'alert' : 'status'}
           className={cn(
-            'animate-[rdx-enter_200ms_ease-out] flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
+            'animate-[snl-enter_200ms_ease-out] flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
             feedback.type === 'error'
               ? 'border-danger-border bg-danger-soft text-danger'
               : 'border-primary-border bg-primary-soft text-primary',
@@ -606,7 +606,7 @@ export function UsersPage() {
 
         <TabsPrimitive.Content
           value="users"
-          className="animate-[rdx-enter_180ms_ease-out] space-y-4 focus:outline-none"
+          className="animate-[snl-enter_180ms_ease-out] space-y-4 focus:outline-none"
         >
           <Card className="overflow-hidden">
             <div className="flex flex-col gap-3 border-b border-border-subtle p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -675,7 +675,7 @@ export function UsersPage() {
               </div>
             ) : (
               <>
-                <div className="rdx-scroll hidden overflow-x-auto md:block">
+                <div className="snl-scroll hidden overflow-x-auto md:block">
                   <table aria-label="Users directory" className="w-full text-left text-sm">
                     <thead className="border-b border-border-subtle bg-surface-subtle/70 text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
                       {table.getHeaderGroups().map((hg) => (
@@ -779,7 +779,7 @@ export function UsersPage() {
         {canReadRoles && (
           <TabsPrimitive.Content
             value="roles"
-            className="animate-[rdx-enter_180ms_ease-out] focus:outline-none"
+            className="animate-[snl-enter_180ms_ease-out] focus:outline-none"
           >
             <RolesMatrixPanel />
           </TabsPrimitive.Content>

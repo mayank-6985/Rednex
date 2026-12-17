@@ -15,7 +15,7 @@ import {
   SHELF_LIFE_MONTHS_OPTIONS,
   type ShelfLifeMonths,
   UpdateProductBrandInputSchema,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { AlertCircle, ArrowLeft, Plus, ShieldAlert, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';

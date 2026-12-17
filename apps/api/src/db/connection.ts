@@ -7,14 +7,14 @@ interface MongooseCache {
 }
 
 const globalForMongoose = globalThis as typeof globalThis & {
-  __rednexMongoose?: MongooseCache;
+  __sanoletMongoose?: MongooseCache;
 };
 
-const cache: MongooseCache = globalForMongoose.__rednexMongoose ?? {
+const cache: MongooseCache = globalForMongoose.__sanoletMongoose ?? {
   conn: null,
   promise: null,
 };
-globalForMongoose.__rednexMongoose = cache;
+globalForMongoose.__sanoletMongoose = cache;
 
 export async function connectToDatabase(
   uriOverride?: string,
@@ -26,7 +26,7 @@ export async function connectToDatabase(
 
   const env = uriOverride ? null : getEnv();
   const uri = uriOverride ?? env!.mongodbUri;
-  const dbName = dbNameOverride ?? env?.mongodbDbName ?? 'rednex';
+  const dbName = dbNameOverride ?? env?.mongodbDbName ?? 'sanolet';
   const isProd = (env?.nodeEnv ?? process.env.NODE_ENV) === 'production';
 
   if (!cache.promise) {

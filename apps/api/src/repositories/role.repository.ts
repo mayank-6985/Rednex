@@ -1,5 +1,5 @@
 import mongoose, { type Model, Schema, type Types } from 'mongoose';
-import { type RoleDto } from '@rednex/contracts';
+import { type RoleDto } from '@sanolet/contracts';
 
 export interface RoleDoc {
   _id: Types.ObjectId;
@@ -68,5 +68,13 @@ export const roleRepository = {
       { $set: patch },
       { new: true, session },
     ).lean<RoleDoc | null>();
+  },
+  async removePermissions(permissions: readonly string[], session?: mongoose.ClientSession) {
+    if (permissions.length === 0) return;
+    await RoleModel.updateMany(
+      {},
+      { $pull: { permissions: { $in: [...permissions] } } },
+      { session },
+    );
   },
 };

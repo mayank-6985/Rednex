@@ -15,7 +15,7 @@ export const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      'fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-[2px] data-[state=open]:animate-[rdx-fade-in_200ms_ease-out] data-[state=closed]:animate-[rdx-fade-out_160ms_ease-in]',
+      'fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-[2px] data-[state=open]:animate-[snl-fade-in_200ms_ease-out] data-[state=closed]:animate-[snl-fade-out_160ms_ease-in]',
       className,
     )}
     {...props}
@@ -32,7 +32,7 @@ export const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        'rdx-scroll fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border-subtle bg-surface p-6 shadow-xl focus:outline-none max-h-[90vh] overflow-y-auto data-[state=open]:animate-[rdx-dialog-in_220ms_cubic-bezier(0.22,1,0.36,1)] data-[state=closed]:animate-[rdx-dialog-out_160ms_ease-in]',
+        'snl-scroll fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border-subtle bg-surface p-6 shadow-xl focus:outline-none max-h-[90vh] overflow-y-auto data-[state=open]:animate-[snl-dialog-in_220ms_cubic-bezier(0.22,1,0.36,1)] data-[state=closed]:animate-[snl-dialog-out_160ms_ease-in]',
         className,
       )}
       {...props}

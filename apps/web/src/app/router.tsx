@@ -25,9 +25,6 @@ const WorkflowPage = lazy(() =>
 const UsersPage = lazy(() =>
   import('@/features/users/components/UsersPage').then((m) => ({ default: m.UsersPage })),
 );
-const AuditPage = lazy(() =>
-  import('@/features/audit/components/AuditPage').then((m) => ({ default: m.AuditPage })),
-);
 const OrdersPlaceholderPage = lazy(() =>
   import('@/features/orders/components/OrdersPlaceholderPage').then((m) => ({
     default: m.OrdersPlaceholderPage,
@@ -81,7 +78,6 @@ export function AppRouter() {
           <Route path="/" element={<DashboardPage />} />
           <Route path="/workflow" element={<WorkflowPage />} />
           <Route path="/users" element={<UsersPage />} />
-          <Route path="/audit" element={<AuditPage />} />
           <Route path="/orders" element={<OrdersPlaceholderPage />} />
           <Route path="/orders/new" element={<NewOrderPage />} />
           <Route path="/orders/:id" element={<OrderDetailPage />} />

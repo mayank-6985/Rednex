@@ -1,4 +1,4 @@
-import { applyParallelToggle } from '@rednex/contracts';
+import { applyParallelToggle } from '@sanolet/contracts';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -29,11 +29,11 @@ describe('DashboardPage', () => {
 
     // Multi-badge row: QC + QA Pending in desktop table and mobile cards list
     const qcTable = screen.getByRole('table', { name: /recent orders/i });
-    const qcRow = within(qcTable).getByText('RDX-GT-2026-11-0014').closest('tr')!;
+    const qcRow = within(qcTable).getByText('SNL-GT-2026-11-0014').closest('tr')!;
     expect(within(qcRow).getByText('QC')).toBeInTheDocument();
     expect(within(qcRow).getByText('QA Pending')).toBeInTheDocument();
     expect(
-      within(screen.getByTestId('mobile-orders-list')).getByText('RDX-BD-2026-12-0001'),
+      within(screen.getByTestId('mobile-orders-list')).getByText('SNL-BD-2026-12-0001'),
     ).toBeInTheDocument();
 
     // Pipeline links route to filtered /orders?stage=<key>
@@ -80,8 +80,8 @@ describe('DashboardPage', () => {
 
     await waitFor(() => {
       const table = screen.getByRole('table', { name: /recent orders/i });
-      expect(within(table).getByText('RDX-BT-2026-11-0012')).toBeInTheDocument();
-      expect(within(table).queryByText('RDX-BD-2026-12-0001')).not.toBeInTheDocument();
+      expect(within(table).getByText('SNL-BT-2026-11-0012')).toBeInTheDocument();
+      expect(within(table).queryByText('SNL-BD-2026-12-0001')).not.toBeInTheDocument();
     });
   });
 
@@ -120,7 +120,7 @@ describe('DashboardPage', () => {
 
     renderWithProviders(<DashboardPage />);
     await waitFor(() => {
-      expect(screen.getByText(/no active process stages configured/i)).toBeInTheDocument();
+      expect(screen.getByText(/no active processes configured/i)).toBeInTheDocument();
     });
     expect(screen.getByText(/no matching orders/i)).toBeInTheDocument();
   });
@@ -129,10 +129,10 @@ describe('DashboardPage', () => {
     // 1. Admin sees overdue KPI, pipeline stage overdue/due-soon counts, and order SLA labels
     const { unmount } = renderWithProviders(<DashboardPage />);
     const table = await screen.findByRole('table', { name: /recent orders/i });
-    const artworkRow = within(table).getByText('RDX-BD-2026-12-0001').closest('tr')!;
+    const artworkRow = within(table).getByText('SNL-BD-2026-12-0001').closest('tr')!;
     expect(within(artworkRow).getByText(/overdue by \d+ day/i)).toBeInTheDocument();
 
-    const warningOrderRow = within(table).getByText('RDX-GT-2026-11-0014').closest('tr')!;
+    const warningOrderRow = within(table).getByText('SNL-GT-2026-11-0014').closest('tr')!;
     expect(within(warningOrderRow).getByText(/due (today|in \d+ day)/i)).toBeInTheDocument();
 
     const kpiRegion = screen.getByRole('region', { name: /order summary metrics/i });

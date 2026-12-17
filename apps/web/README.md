@@ -1,14 +1,14 @@
-# Rednex Web (`apps/web`)
+# Sanolet Web (`apps/web`)
 
-React + Vite + TypeScript frontend for Rednex Pharma Operations (Dashboard, Dynamic Stage Pipeline & Sidebar, Users & RBAC).
+React + Vite + TypeScript frontend for Sanolet Operations (Dashboard, Dynamic Stage Pipeline & Sidebar, Users & RBAC).
 
 ## Commands
 
 ```bash
-pnpm --filter @rednex/web dev
-pnpm --filter @rednex/web build
-pnpm --filter @rednex/web typecheck
-pnpm --filter @rednex/web test
-pnpm --filter @rednex/web test:coverage
-pnpm --filter @rednex/web test:e2e
+pnpm --filter @sanolet/web dev
+pnpm --filter @sanolet/web build
+pnpm --filter @sanolet/web typecheck
+pnpm --filter @sanolet/web test
+pnpm --filter @sanolet/web test:coverage
+pnpm --filter @sanolet/web test:e2e
 ```

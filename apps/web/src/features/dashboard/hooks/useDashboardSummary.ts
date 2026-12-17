@@ -4,12 +4,12 @@ import {
   type PipelineStageCountDto,
   type PlantFilter,
   PlantFilterSchema,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth, usePermission } from '@/features/auth/hooks/useAuth';
-import { PERMISSIONS } from '@rednex/contracts';
+import { PERMISSIONS } from '@sanolet/contracts';
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue';
 import { fetchDashboardSummary } from '../services/dashboard.service';
 

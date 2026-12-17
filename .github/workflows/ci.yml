@@ -42,7 +42,7 @@ jobs:
         run: pnpm test:coverage
 
       - name: Install Playwright browsers
-        run: pnpm --filter @rednex/web exec playwright install --with-deps chromium
+        run: pnpm --filter @sanolet/web exec playwright install --with-deps chromium
 
       - name: Run E2E tests
         run: pnpm test:e2e

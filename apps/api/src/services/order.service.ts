@@ -17,17 +17,15 @@ import {
   calculateRequiredFoils,
   formatNextOrderNumber,
   generateOrderNumberPrefix,
-  getStageUpdatePermission,
+  getProcessUpdatePermission,
   hasPermission,
   isBoxStripProductType,
-  isEditableOrderStageKey,
-  validateStageUpdatePayload,
-} from '@rednex/contracts';
+  validateDynamicStageData,
+} from '@sanolet/contracts';
 import mongoose, { type FilterQuery } from 'mongoose';
 import { withTransaction } from '@/db/transaction';
 import { AppError } from '@/lib/errors';
 import { escapeRegex } from '@/lib/queryHelpers';
-import { auditLogRepository } from '@/repositories/audit.repository';
 import {
   mapOrderDocToDetailDto,
   mapOrderDocToDto,
@@ -206,11 +204,12 @@ export const orderService = {
       };
 
       const stages = await stageRepository.findAll(session);
-      const activeNonTerminal = stages
-        .filter((s) => s.isActive && !s.isTerminal)
+      const activeOrdered = stages
+        .filter((s) => s.isActive)
         .sort((a, b) => a.displayOrder - b.displayOrder);
-      const firstStage = activeNonTerminal[0];
-      const initialStageKey = firstStage?.key ?? 'pis';
+      const activeNonTerminal = activeOrdered.filter((s) => !s.isTerminal);
+      const firstStage = activeNonTerminal[0] ?? activeOrdered[0];
+      const initialStageKey = firstStage?.key ?? 'unassigned';
       const now = new Date();
 
       const prefix = generateOrderNumberPrefix(input.plant, input.productType, input.orderDate);
@@ -229,16 +228,10 @@ export const orderService = {
         ? `${productDto.brandName} (${productDto.genericName})`
         : productDto.genericName;
 
-      const stageStatuses: Record<string, StageStatusValue> = {
-        pis: initialStageKey === 'pis' ? 'in_progress' : 'upcoming',
-        artwork: initialStageKey === 'artwork' ? 'in_progress' : 'upcoming',
-        qa: 'in_progress',
-        pm_supply: initialStageKey === 'pm_supply' ? 'in_progress' : 'upcoming',
-        production: initialStageKey === 'production' ? 'in_progress' : 'upcoming',
-        qc: initialStageKey === 'qc' ? 'in_progress' : 'upcoming',
-        packing: initialStageKey === 'packing' ? 'in_progress' : 'upcoming',
-        dispatch: initialStageKey === 'dispatch' ? 'in_progress' : 'upcoming',
-      };
+      const stageStatuses: Record<string, StageStatusValue> = {};
+      for (const st of activeOrdered) {
+        stageStatuses[st.key] = st.key === initialStageKey ? 'in_progress' : 'upcoming';
+      }
 
       const created = await orderRepository.create(
         {
@@ -263,7 +256,7 @@ export const orderService = {
           cancelReason: null,
           stageKey: initialStageKey,
           status: 'ACTIVE',
-          qaStatus: 'PENDING',
+          qaStatus: 'NOT_APPLICABLE',
           orderDate: new Date(`${input.orderDate}T00:00:00.000Z`),
           stageStartedAt: now,
           stageCompletionDays: firstStage?.targetDays ?? null,
@@ -286,29 +279,7 @@ export const orderService = {
         session,
       );
 
-      await auditLogRepository.append(
-        {
-          actorId: new mongoose.Types.ObjectId(actor.id),
-          actorName: actor.name,
-          actorEmail: actor.email,
-          targetResource: 'order',
-          targetId: created._id.toHexString(),
-          action: 'order_create',
-          summary: `Created sales order ${orderNo} for ${input.partyName.trim()}`,
-          before: null,
-          after: {
-            orderNo,
-            plant: input.plant,
-            productType: input.productType,
-            party: input.partyName.trim(),
-            qtyNos: input.qtyNos,
-            stageKey: initialStageKey,
-          },
-        },
-        session,
-      );
-
-      return mapOrderDocToDetailDto(created, firstStage, actorPermissions);
+      return mapOrderDocToDetailDto(created, firstStage, actorPermissions, stages);
     });
   },
 
@@ -338,7 +309,7 @@ export const orderService = {
     assertPlantAccess(actor, existing.plant, 'You cannot view orders outside your assigned plant.');
 
     const stage = stages.find((s) => s.key === existing.stageKey);
-    return mapOrderDocToDetailDto(existing, stage, actorPermissions);
+    return mapOrderDocToDetailDto(existing, stage, actorPermissions, stages);
   },
 
   async updateOrder(
@@ -428,24 +399,9 @@ export const orderService = {
         });
       }
 
-      await auditLogRepository.append(
-        {
-          actorId: new mongoose.Types.ObjectId(actor.id),
-          actorName: actor.name,
-          actorEmail: actor.email,
-          targetResource: 'order',
-          targetId: orderId,
-          action: 'order_update',
-          summary: `Updated sales order ${existing.orderNo}`,
-          before: { party: existing.party, qtyNos: existing.qtyNos ?? null },
-          after: { party: updated.party, qtyNos: updated.qtyNos ?? null },
-        },
-        session,
-      );
-
       const stages = await stageRepository.findAll(session);
       const stage = stages.find((s) => s.key === updated.stageKey);
-      return mapOrderDocToDetailDto(updated, stage, actorPermissions);
+      return mapOrderDocToDetailDto(updated, stage, actorPermissions, stages);
     });
   },
 
@@ -496,24 +452,9 @@ export const orderService = {
         session,
       );
 
-      await auditLogRepository.append(
-        {
-          actorId: new mongoose.Types.ObjectId(actor.id),
-          actorName: actor.name,
-          actorEmail: actor.email,
-          targetResource: 'order',
-          targetId: orderId,
-          action: 'order_cancel',
-          summary: `Cancelled order ${existing.orderNo}`,
-          before: { status: existing.status, stageKey: existing.stageKey },
-          after: { status: 'CANCELLED', stageKey: 'cancelled', cancelReason: reason },
-        },
-        session,
-      );
-
       const stages = await stageRepository.findAll(session);
       const stage = stages.find((s) => s.key === 'cancelled');
-      return mapOrderDocToDetailDto(updated ?? existing, stage, actorPermissions);
+      return mapOrderDocToDetailDto(updated ?? existing, stage, actorPermissions, stages);
     });
   },
 
@@ -525,35 +466,12 @@ export const orderService = {
     input: UpdateOrderStageInput,
   ): Promise<SalesOrderDetailDto> {
     const normalizedStageKey = stageKey.trim().toLowerCase();
-    if (!isEditableOrderStageKey(normalizedStageKey)) {
-      throw new AppError({
-        status: 400,
-        code: 'VALIDATION_ERROR',
-        message: `Unknown process stage: ${stageKey}.`,
-      });
-    }
-
-    const requiredPermission = getStageUpdatePermission(normalizedStageKey)!;
+    const requiredPermission = getProcessUpdatePermission(normalizedStageKey);
     if (!hasPermission(actorPermissions, requiredPermission)) {
       throw new AppError({
         status: 403,
         code: 'FORBIDDEN',
-        message: `You do not have permission to update the ${normalizedStageKey} stage.`,
-      });
-    }
-
-    const validation = validateStageUpdatePayload(normalizedStageKey, input.mode, input.data);
-    if (!validation.success) {
-      const fieldErrors: Record<string, string[]> = {};
-      for (const issue of validation.error.issues) {
-        const key = issue.path.join('.') || 'data';
-        fieldErrors[key] = [...(fieldErrors[key] ?? []), issue.message];
-      }
-      throw new AppError({
-        status: 400,
-        code: 'VALIDATION_ERROR',
-        message: validation.error.issues[0]?.message ?? 'Invalid stage payload.',
-        fieldErrors,
+        message: `You do not have permission to update the ${normalizedStageKey} process.`,
       });
     }
 
@@ -576,12 +494,41 @@ export const orderService = {
       }
 
       const stages = await stageRepository.findAll(session);
-      const activeOrdered = stages
-        .filter((s) => s.isActive && !s.isTerminal)
-        .sort((a, b) => a.displayOrder - b.displayOrder);
-      const terminalStage = stages.find((s) => s.isTerminal);
       const stageDoc = stages.find((s) => s.key === normalizedStageKey);
-      const stageLabel = stageDoc?.label ?? normalizedStageKey.toUpperCase();
+      if (!stageDoc) {
+        throw new AppError({
+          status: 404,
+          code: 'NOT_FOUND',
+          message: `Process "${normalizedStageKey}" was not found.`,
+        });
+      }
+      if (!stageDoc.isActive) {
+        throw new AppError({
+          status: 409,
+          code: 'CONFLICT',
+          message: `Process "${stageDoc.label}" is archived and cannot be updated.`,
+        });
+      }
+
+      const validation = validateDynamicStageData(stageDoc.fields ?? [], input.mode, input.data);
+      if (!validation.success) {
+        const fieldErrors: Record<string, string[]> = {};
+        for (const issue of validation.error.issues) {
+          const key = issue.path.join('.') || 'data';
+          fieldErrors[key] = [...(fieldErrors[key] ?? []), issue.message];
+        }
+        throw new AppError({
+          status: 400,
+          code: 'VALIDATION_ERROR',
+          message: validation.error.issues[0]?.message ?? 'Invalid process data.',
+          fieldErrors,
+        });
+      }
+
+      const activeOrdered = stages
+        .filter((s) => s.isActive)
+        .sort((a, b) => a.displayOrder - b.displayOrder);
+      const stageLabel = stageDoc.label;
 
       const now = new Date();
       const setFields: Record<string, unknown> = {
@@ -592,15 +539,12 @@ export const orderService = {
       if (input.mode === 'complete') {
         setFields[`stageStatuses.${normalizedStageKey}`] = 'completed';
 
-        if (normalizedStageKey === 'qa') {
-          setFields.qaStatus = 'APPROVED';
-        } else if (normalizedStageKey === 'dispatch') {
-          const dispatchKey = terminalStage?.key ?? 'dispatched';
-          nextStageKey = dispatchKey;
+        if (stageDoc.isTerminal) {
+          nextStageKey = stageDoc.key;
           setFields.status = 'DISPATCHED';
-          setFields.stageKey = dispatchKey;
+          setFields.stageKey = stageDoc.key;
           setFields.stageCompletionDays = null;
-        } else if (existing.stageKey === normalizedStageKey) {
+        } else if (existing.stageKey === normalizedStageKey || existing.stageKey === 'unassigned') {
           const currentIndex = activeOrdered.findIndex((s) => s.key === normalizedStageKey);
           const nextStage = currentIndex >= 0 ? activeOrdered[currentIndex + 1] : undefined;
           if (nextStage) {
@@ -637,27 +581,8 @@ export const orderService = {
         session,
       );
 
-      await auditLogRepository.append(
-        {
-          actorId: new mongoose.Types.ObjectId(actor.id),
-          actorName: actor.name,
-          actorEmail: actor.email,
-          targetResource: 'order',
-          targetId: orderId,
-          action: 'order_stage_update',
-          summary: actionLabel,
-          before: { stageKey: existing.stageKey, status: existing.status },
-          after: {
-            stageKey: nextStageKey,
-            updatedStage: normalizedStageKey,
-            mode: input.mode,
-          },
-        },
-        session,
-      );
-
       const finalStage = stages.find((s) => s.key === (updated?.stageKey ?? nextStageKey));
-      return mapOrderDocToDetailDto(updated ?? existing, finalStage, actorPermissions);
+      return mapOrderDocToDetailDto(updated ?? existing, finalStage, actorPermissions, stages);
     });
   },
 
@@ -713,23 +638,8 @@ export const orderService = {
         session,
       );
 
-      await auditLogRepository.append(
-        {
-          actorId: new mongoose.Types.ObjectId(actor.id),
-          actorName: actor.name,
-          actorEmail: actor.email,
-          targetResource: 'order',
-          targetId: orderId,
-          action: 'order_comment',
-          summary: `Added comment on ${existing.orderNo}`,
-          before: null,
-          after: { length: input.body.trim().length },
-        },
-        session,
-      );
-
       const stage = stages.find((s) => s.key === (updated?.stageKey ?? existing.stageKey));
-      return mapOrderDocToDetailDto(updated ?? existing, stage, actorPermissions);
+      return mapOrderDocToDetailDto(updated ?? existing, stage, actorPermissions, stages);
     });
   },
 
@@ -758,10 +668,6 @@ export const orderService = {
 
       const stageDocs = await stageRepository.findAll(session);
       const st = stageDocs.find((s) => s.key === existing.stageKey);
-      const before = {
-        stageCompletionDays: existing.stageCompletionDays ?? st?.targetDays ?? null,
-        stageStartedAt: existing.stageStartedAt?.toISOString() ?? null,
-      };
 
       const nextStartedAt = input.stageStartedAt ? new Date(input.stageStartedAt) : undefined;
       const updated = await orderRepository.updateStageSla(
@@ -776,24 +682,6 @@ export const orderService = {
             actorEmail: actor.email,
             stageKey: existing.stageKey,
             timestamp: new Date(),
-          },
-        },
-        session,
-      );
-
-      await auditLogRepository.append(
-        {
-          actorId: new mongoose.Types.ObjectId(actor.id),
-          actorName: actor.name,
-          actorEmail: actor.email,
-          targetResource: 'order',
-          targetId: orderId,
-          action: 'order_sla_update',
-          summary: `Updated completion days for ${existing.orderNo} to ${input.stageCompletionDays} days`,
-          before,
-          after: {
-            stageCompletionDays: input.stageCompletionDays,
-            stageStartedAt: (nextStartedAt ?? existing.stageStartedAt).toISOString(),
           },
         },
         session,

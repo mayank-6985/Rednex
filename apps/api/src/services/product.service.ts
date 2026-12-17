@@ -6,12 +6,11 @@ import {
   type ProductLookupsDto,
   type UpdateProductBrandInput,
   type UpdateProductStatusInput,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import mongoose, { type FilterQuery } from 'mongoose';
 import { withTransaction } from '@/db/transaction';
 import { AppError } from '@/lib/errors';
 import { escapeRegex } from '@/lib/queryHelpers';
-import { auditLogRepository } from '@/repositories/audit.repository';
 import {
   type ManufacturerMasterDoc,
   type PackingMasterDoc,
@@ -195,29 +194,10 @@ export const productService = {
     });
 
     const createdDoc = await withTransaction(async (session) => {
-      const doc = await productRepository.create(
+      return productRepository.create(
         { ...buildPersistencePayload(input), status: 'active' },
         session,
       );
-      await auditLogRepository.append(
-        {
-          actorId: new mongoose.Types.ObjectId(actor.id),
-          actorName: actor.name,
-          actorEmail: actor.email,
-          targetResource: 'product',
-          targetId: doc._id.toHexString(),
-          action: 'create',
-          summary: `Created product ${doc.brandName ?? doc.genericName}`,
-          before: null,
-          after: {
-            plant: doc.plant,
-            productType: doc.productType,
-            brandName: doc.brandName,
-          },
-        },
-        session,
-      );
-      return doc;
     });
 
     return toProductBrandDto(createdDoc, masters);
@@ -253,35 +233,9 @@ export const productService = {
         });
       }
 
-      const before = {
-        plant: doc.plant,
-        productType: doc.productType,
-        brandName: doc.brandName,
-        packageStyle: doc.packageStyle,
-      };
       const payload = buildPersistencePayload(input);
       Object.assign(doc, payload);
       const saved = await doc.save({ session });
-
-      await auditLogRepository.append(
-        {
-          actorId: new mongoose.Types.ObjectId(actor.id),
-          actorName: actor.name,
-          actorEmail: actor.email,
-          targetResource: 'product',
-          targetId: saved._id.toHexString(),
-          action: 'update',
-          summary: `Updated product ${saved.brandName ?? saved.genericName}`,
-          before,
-          after: {
-            plant: saved.plant,
-            productType: saved.productType,
-            brandName: saved.brandName,
-            packageStyle: saved.packageStyle,
-          },
-        },
-        session,
-      );
 
       return saved.toObject<ProductDoc>();
     });
@@ -305,24 +259,8 @@ export const productService = {
       }
       assertPlantScopeAllowed(actor, doc.plant);
 
-      const beforeStatus = doc.status;
       doc.status = input.status;
       const saved = await doc.save({ session });
-
-      await auditLogRepository.append(
-        {
-          actorId: new mongoose.Types.ObjectId(actor.id),
-          actorName: actor.name,
-          actorEmail: actor.email,
-          targetResource: 'product',
-          targetId: saved._id.toHexString(),
-          action: 'status_change',
-          summary: `${input.status === 'active' ? 'Activated' : 'Deactivated'} ${saved.brandName ?? saved.genericName}`,
-          before: { status: beforeStatus },
-          after: { status: saved.status },
-        },
-        session,
-      );
 
       return saved.toObject<ProductDoc>();
     });

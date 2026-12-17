@@ -6,7 +6,7 @@ import {
   type ProductBrandDto,
   type ProductStatus,
   type ProductType,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table';
 import { AlertCircle, Boxes, Eye, Pencil, Plus, Power, Search, ShieldAlert } from 'lucide-react';
 import { memo, useCallback, useMemo, useState } from 'react';

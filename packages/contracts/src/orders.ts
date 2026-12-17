@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { ObjectIdStringSchema, PlantSchema } from './common.js';
 import { RecentOrderDtoSchema } from './dashboard.js';
-import { PERMISSIONS } from './permissions.js';
 import {
   BottleSpecSchema,
   DrySyrupCapSpecSchema,
@@ -11,7 +10,6 @@ import {
   ManufacturerMasterDtoSchema,
   MarketTypeSchema,
   MeasuringCapSpecSchema,
-  MfgExpDateSchema,
   PLANT_PRODUCT_TYPES,
   PackagingOptionsSchema,
   PackingMasterDtoSchema,
@@ -26,112 +24,6 @@ export const IsoDateStringSchema = z
   .string()
   .trim()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter date in YYYY-MM-DD format');
-
-export const ORDER_STAGE_KEYS = [
-  'pis',
-  'artwork',
-  'qa',
-  'pm_supply',
-  'production',
-  'qc',
-  'packing',
-  'dispatch',
-] as const;
-
-export type EditableOrderStageKey = (typeof ORDER_STAGE_KEYS)[number];
-
-export interface StagePermissionSpec {
-  readonly read: string;
-  readonly update: string;
-  readonly label: string;
-  readonly subtitle: string;
-  readonly independent?: boolean;
-}
-
-export const ORDER_STAGE_PERMISSION_MAP: Record<EditableOrderStageKey, StagePermissionSpec> = {
-  pis: {
-    read: PERMISSIONS.PIS_READ,
-    update: PERMISSIONS.PIS_UPDATE,
-    label: 'PIS',
-    subtitle: 'Product Information Sheet',
-  },
-  artwork: {
-    read: PERMISSIONS.ARTWORK_READ,
-    update: PERMISSIONS.ARTWORK_UPDATE,
-    label: 'Artwork',
-    subtitle: 'Designer',
-  },
-  qa: {
-    read: PERMISSIONS.QA_READ,
-    update: PERMISSIONS.QA_UPDATE,
-    label: 'QA',
-    subtitle: 'Independent',
-    independent: true,
-  },
-  pm_supply: {
-    read: PERMISSIONS.PM_SUPPLY_READ,
-    update: PERMISSIONS.PM_SUPPLY_UPDATE,
-    label: 'PM Supply',
-    subtitle: 'Primary Production Planning & Material Control',
-  },
-  production: {
-    read: PERMISSIONS.PRODUCTION_READ,
-    update: PERMISSIONS.PRODUCTION_UPDATE,
-    label: 'Production',
-    subtitle: 'Production',
-  },
-  qc: {
-    read: PERMISSIONS.QC_READ,
-    update: PERMISSIONS.QC_UPDATE,
-    label: 'QC',
-    subtitle: 'Quality Control',
-  },
-  packing: {
-    read: PERMISSIONS.PACKING_READ,
-    update: PERMISSIONS.PACKING_UPDATE,
-    label: 'Packing',
-    subtitle: 'Packing',
-  },
-  dispatch: {
-    read: PERMISSIONS.DISPATCH_READ,
-    update: PERMISSIONS.DISPATCH_UPDATE,
-    label: 'Dispatch',
-    subtitle: 'Dispatch',
-  },
-};
-
-export function isEditableOrderStageKey(key: string): key is EditableOrderStageKey {
-  return Object.prototype.hasOwnProperty.call(ORDER_STAGE_PERMISSION_MAP, key);
-}
-
-export function getStageReadPermission(stageKey: string): string | null {
-  return isEditableOrderStageKey(stageKey) ? ORDER_STAGE_PERMISSION_MAP[stageKey].read : null;
-}
-
-export function getStageUpdatePermission(stageKey: string): string | null {
-  return isEditableOrderStageKey(stageKey) ? ORDER_STAGE_PERMISSION_MAP[stageKey].update : null;
-}
-
-export const PIS_DOCUMENT_OPTIONS = [
-  'Packing Spec',
-  'Artwork Proof',
-  'COA',
-  'Stability Data',
-  'Formula Sheet',
-  'Label Text',
-] as const;
-
-export const PM_SUPPLY_OPTIONS = [
-  'Printed Foil',
-  'Base Foil',
-  'Mono Box',
-  'Bottle',
-  'Cap',
-  'Label',
-  'Insert',
-  'Mother Box',
-  'Shrink',
-] as const;
 
 const PLANT_CODE_MAP: Record<'Beta' | 'General', string> = {
   Beta: 'B',
@@ -158,7 +50,7 @@ export function generateOrderNumberPrefix(
   const yearMonth = /^\d{4}-\d{2}/.test(orderDate)
     ? orderDate.slice(0, 7)
     : new Date().toISOString().slice(0, 7);
-  return `RED-${PLANT_CODE_MAP[plant]}${PRODUCT_TYPE_CODE_MAP[productType]}-${yearMonth}-`;
+  return `SNL-${PLANT_CODE_MAP[plant]}${PRODUCT_TYPE_CODE_MAP[productType]}-${yearMonth}-`;
 }
 
 export function formatNextOrderNumber(prefix: string, sequence: number): string {
@@ -341,174 +233,6 @@ export type AddOrderCommentInput = z.infer<typeof AddOrderCommentInputSchema>;
 export const StageStatusValueSchema = z.enum(['upcoming', 'in_progress', 'completed']);
 export type StageStatusValue = z.infer<typeof StageStatusValueSchema>;
 
-export const ProductionBatchRowSchema = z
-  .object({
-    batchNo: z.string().trim().min(1, 'Batch no. is required').max(60),
-    mfgDate: MfgExpDateSchema,
-    expDate: MfgExpDateSchema,
-  })
-  .strict();
-
-export const ProductionBatchDraftRowSchema = z
-  .object({
-    batchNo: z.string().trim().max(60).optional(),
-    mfgDate: z.string().trim().max(20).optional(),
-    expDate: z.string().trim().max(20).optional(),
-  })
-  .strict();
-
-export const PisStageCompleteSchema = z
-  .object({
-    documentsRequired: z
-      .array(z.string().trim().min(1).max(80))
-      .min(1, 'Select at least one required document'),
-  })
-  .strict();
-export const PisStageDraftSchema = z
-  .object({
-    documentsRequired: z.array(z.string().trim().max(80)).max(20).optional(),
-  })
-  .strict();
-
-export const ArtworkStageCompleteSchema = z
-  .object({
-    monoBoxCode: z.string().trim().min(1, 'Artwork code (Mono Box) is required').max(80),
-    monoBoxApprovalDate: IsoDateStringSchema,
-    insertCode: z.string().trim().min(1, 'Artwork code (Insert) is required').max(80),
-    insertApprovalDate: IsoDateStringSchema,
-    labelCode: z.string().trim().min(1, 'Artwork code (Label) is required').max(80),
-    labelApprovalDate: IsoDateStringSchema,
-  })
-  .strict();
-export const ArtworkStageDraftSchema = z
-  .object({
-    monoBoxCode: z.string().trim().max(80).optional(),
-    monoBoxApprovalDate: z.string().trim().max(20).optional(),
-    insertCode: z.string().trim().max(80).optional(),
-    insertApprovalDate: z.string().trim().max(20).optional(),
-    labelCode: z.string().trim().max(80).optional(),
-    labelApprovalDate: z.string().trim().max(20).optional(),
-  })
-  .strict();
-
-export const QaStageCompleteSchema = z
-  .object({
-    bmrNo: z.string().trim().min(1, 'BMR No. is required').max(80),
-    bmrIssueDate: IsoDateStringSchema,
-    bmrReceivedDate: IsoDateStringSchema,
-    bprNo: z.string().trim().min(1, 'BPR No. is required').max(80),
-    bprIssueDate: IsoDateStringSchema,
-    bprReceivedDate: IsoDateStringSchema,
-  })
-  .strict();
-export const QaStageDraftSchema = z
-  .object({
-    bmrNo: z.string().trim().max(80).optional(),
-    bmrIssueDate: z.string().trim().max(20).optional(),
-    bmrReceivedDate: z.string().trim().max(20).optional(),
-    bprNo: z.string().trim().max(80).optional(),
-    bprIssueDate: z.string().trim().max(20).optional(),
-    bprReceivedDate: z.string().trim().max(20).optional(),
-  })
-  .strict();
-
-export const PmSupplyStageCompleteSchema = z
-  .object({
-    packingItems: z
-      .array(z.string().trim().min(1).max(80))
-      .min(1, 'Select at least one packing material item'),
-  })
-  .strict();
-export const PmSupplyStageDraftSchema = z
-  .object({
-    packingItems: z.array(z.string().trim().max(80)).max(20).optional(),
-  })
-  .strict();
-
-export const ProductionStageCompleteSchema = z
-  .object({
-    startDate: IsoDateStringSchema,
-    endDate: IsoDateStringSchema,
-    batches: z.array(ProductionBatchRowSchema).min(1, 'Add at least one production batch'),
-  })
-  .strict();
-export const ProductionStageDraftSchema = z
-  .object({
-    startDate: z.string().trim().max(20).optional(),
-    endDate: z.string().trim().max(20).optional(),
-    batches: z.array(ProductionBatchDraftRowSchema).max(20).optional(),
-  })
-  .strict();
-
-export const QcStageCompleteSchema = z
-  .object({
-    receiveDate: IsoDateStringSchema,
-    initialStabilityDate: IsoDateStringSchema,
-    afterStabilityReleaseDate: IsoDateStringSchema,
-  })
-  .strict();
-export const QcStageDraftSchema = z
-  .object({
-    receiveDate: z.string().trim().max(20).optional(),
-    initialStabilityDate: z.string().trim().max(20).optional(),
-    afterStabilityReleaseDate: z.string().trim().max(20).optional(),
-  })
-  .strict();
-
-export const PackingStageCompleteSchema = z
-  .object({
-    startDate: IsoDateStringSchema,
-    endDate: IsoDateStringSchema,
-    sampleWithdrawParty: z.boolean(),
-    sampleWithdrawRetain: z.boolean(),
-    sampleWithdrawStability: z.boolean(),
-    sampleWithdrawQc: z.boolean(),
-  })
-  .strict();
-export const PackingStageDraftSchema = z
-  .object({
-    startDate: z.string().trim().max(20).optional(),
-    endDate: z.string().trim().max(20).optional(),
-    sampleWithdrawParty: z.boolean().nullable().optional(),
-    sampleWithdrawRetain: z.boolean().nullable().optional(),
-    sampleWithdrawStability: z.boolean().nullable().optional(),
-    sampleWithdrawQc: z.boolean().nullable().optional(),
-  })
-  .strict();
-
-export const DispatchStageCompleteSchema = z
-  .object({
-    dispatchDate: IsoDateStringSchema,
-    isPartialDispatch: z.boolean(),
-    dispatchQty: z.coerce
-      .number()
-      .int()
-      .min(1, 'Dispatch quantity must be at least 1')
-      .max(1_000_000_000),
-  })
-  .strict();
-export const DispatchStageDraftSchema = z
-  .object({
-    dispatchDate: z.string().trim().max(20).optional(),
-    isPartialDispatch: z.boolean().nullable().optional(),
-    dispatchQty: z.coerce.number().int().min(0).max(1_000_000_000).nullable().optional(),
-  })
-  .strict();
-
-export const STAGE_SCHEMA_MAP: Record<
-  EditableOrderStageKey,
-  { draft: z.ZodTypeAny; complete: z.ZodTypeAny }
-> = {
-  pis: { draft: PisStageDraftSchema, complete: PisStageCompleteSchema },
-  artwork: { draft: ArtworkStageDraftSchema, complete: ArtworkStageCompleteSchema },
-  qa: { draft: QaStageDraftSchema, complete: QaStageCompleteSchema },
-  pm_supply: { draft: PmSupplyStageDraftSchema, complete: PmSupplyStageCompleteSchema },
-  production: { draft: ProductionStageDraftSchema, complete: ProductionStageCompleteSchema },
-  qc: { draft: QcStageDraftSchema, complete: QcStageCompleteSchema },
-  packing: { draft: PackingStageDraftSchema, complete: PackingStageCompleteSchema },
-  dispatch: { draft: DispatchStageDraftSchema, complete: DispatchStageCompleteSchema },
-};
-
 export const UpdateOrderStageInputSchema = z
   .object({
     mode: z.enum(['draft', 'complete']),
@@ -516,31 +240,6 @@ export const UpdateOrderStageInputSchema = z
   })
   .strict();
 export type UpdateOrderStageInput = z.infer<typeof UpdateOrderStageInputSchema>;
-
-export function validateStageUpdatePayload(
-  stageKey: string,
-  mode: 'draft' | 'complete',
-  data: Record<string, unknown>,
-): { success: true; data: Record<string, unknown> } | { success: false; error: z.ZodError } {
-  if (!isEditableOrderStageKey(stageKey)) {
-    return {
-      success: false,
-      error: new z.ZodError([
-        {
-          code: z.ZodIssueCode.custom,
-          path: ['stageKey'],
-          message: `Unknown process stage: ${stageKey}`,
-        },
-      ]),
-    };
-  }
-  const schema = STAGE_SCHEMA_MAP[stageKey][mode];
-  const parsed = schema.safeParse(data);
-  if (!parsed.success) {
-    return { success: false, error: parsed.error };
-  }
-  return { success: true, data: parsed.data as Record<string, unknown> };
-}
 
 export const OrderHistoryActionSchema = z.enum([
   'order_created',

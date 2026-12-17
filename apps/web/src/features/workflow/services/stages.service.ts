@@ -1,10 +1,14 @@
 import {
+  type CreateStageInput,
+  type DeleteStageResultDto,
+  DeleteStageResultDtoSchema,
+  type ReorderStagesInput,
   type StageDefinitionDto,
   StageDefinitionDtoSchema,
   type ToggleStageParallelInput,
-  type ReorderStagesInput,
+  type UpdateStageInput,
   type UpdateStageTargetDaysInput,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { z } from 'zod';
 import { apiRequest } from '@/shared/api/apiClient';
 
@@ -14,6 +18,35 @@ export async function fetchStages(signal?: AbortSignal): Promise<StageDefinition
   const res = await apiRequest('/api/stages', {
     schema: StagesListSchema,
     signal,
+  });
+  return res.data;
+}
+
+export async function createStage(payload: CreateStageInput): Promise<StageDefinitionDto[]> {
+  const res = await apiRequest('/api/stages', {
+    method: 'POST',
+    body: payload,
+    schema: StagesListSchema,
+  });
+  return res.data;
+}
+
+export async function updateStage(
+  stageId: string,
+  payload: UpdateStageInput,
+): Promise<StageDefinitionDto[]> {
+  const res = await apiRequest(`/api/stages/${stageId}`, {
+    method: 'PATCH',
+    body: payload,
+    schema: StagesListSchema,
+  });
+  return res.data;
+}
+
+export async function deleteStage(stageId: string): Promise<DeleteStageResultDto> {
+  const res = await apiRequest(`/api/stages/${stageId}`, {
+    method: 'DELETE',
+    schema: DeleteStageResultDtoSchema,
   });
   return res.data;
 }

@@ -1,4 +1,4 @@
-import { PERMISSIONS } from '@rednex/contracts';
+import { PERMISSIONS } from '@sanolet/contracts';
 import { jsonOk } from '@/middleware/security';
 import { createPreflightHandler, withAuth } from '@/middleware/withAuth';
 import { productService } from '@/services/product.service';

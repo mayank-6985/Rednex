@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { type ChangePasswordRequest, ChangePasswordRequestSchema } from '@rednex/contracts';
+import { type ChangePasswordRequest, ChangePasswordRequestSchema } from '@sanolet/contracts';
 import { AlertCircle, KeyRound } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { useNavigate } from 'react-router-dom';

@@ -15,7 +15,7 @@ export const Checkbox = React.forwardRef<
     )}
     {...props}
   >
-    <CheckboxPrimitive.Indicator className="flex items-center justify-center text-current animate-[rdx-enter_140ms_ease-out]">
+    <CheckboxPrimitive.Indicator className="flex items-center justify-center text-current animate-[snl-enter_140ms_ease-out]">
       <Check className="h-3.5 w-3.5 stroke-[2.75]" />
     </CheckboxPrimitive.Indicator>
   </CheckboxPrimitive.Root>

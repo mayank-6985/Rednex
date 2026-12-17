@@ -1,4 +1,4 @@
-import { PERMISSIONS } from '@rednex/contracts';
+import { PERMISSIONS } from '@sanolet/contracts';
 import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Can, RequirePermission } from '@/shared/components/PermissionGate';
@@ -19,8 +19,8 @@ function Probe() {
       <Can permission={PERMISSIONS.USERS_CREATE}>
         <button type="button">Create User Action</button>
       </Can>
-      <RequirePermission permission={PERMISSIONS.AUDIT_READ}>
-        <p>Audit Secret View</p>
+      <RequirePermission permission={PERMISSIONS.ROLES_MANAGE}>
+        <p>Roles Secret View</p>
       </RequirePermission>
     </div>
   );
@@ -40,10 +40,10 @@ describe('AuthProvider, usePermission, <Can>, and <RequirePermission>', () => {
     expect(screen.getByTestId('can-dash')).toHaveTextContent('true');
     expect(screen.getByTestId('can-users')).toHaveTextContent('true');
     expect(screen.getByRole('button', { name: 'Create User Action' })).toBeInTheDocument();
-    expect(screen.getByText('Audit Secret View')).toBeInTheDocument();
+    expect(screen.getByText('Roles Secret View')).toBeInTheDocument();
   });
 
-  it('hides restricted UI for daily-reporter role without dashboard or audit permissions', async () => {
+  it('hides restricted UI for daily-reporter role without dashboard or role permissions', async () => {
     // Anjali Rao is Daily Reporter (QA)
     resetMockState('65d000000000000000000008');
     renderWithProviders(<Probe />);
@@ -54,7 +54,7 @@ describe('AuthProvider, usePermission, <Can>, and <RequirePermission>', () => {
     expect(screen.getByTestId('can-dash')).toHaveTextContent('false');
     expect(screen.getByTestId('can-users')).toHaveTextContent('false');
     expect(screen.queryByRole('button', { name: 'Create User Action' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Audit Secret View')).not.toBeInTheDocument();
+    expect(screen.queryByText('Roles Secret View')).not.toBeInTheDocument();
     expect(screen.getByText(/access restricted/i)).toBeInTheDocument();
   });
 

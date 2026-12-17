@@ -14,7 +14,7 @@ import {
   type UpdateOrderStageInput,
   type UpdateOrderStageSlaInput,
   type UpdateSalesOrderInput,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { z } from 'zod';
 import { apiRequest } from '@/shared/api/apiClient';
 

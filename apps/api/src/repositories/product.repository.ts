@@ -14,7 +14,7 @@ import {
   type ProductType,
   type ShelfLifeMonths,
   type TabletShapeMasterDto,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import mongoose, { type FilterQuery, type Model, Schema, type Types } from 'mongoose';
 
 export interface PackingMasterDoc {

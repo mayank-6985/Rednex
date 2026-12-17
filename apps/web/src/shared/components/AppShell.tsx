@@ -1,10 +1,9 @@
-import { PERMISSIONS } from '@rednex/contracts';
+import { PERMISSIONS } from '@sanolet/contracts';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
   Boxes,
   ClipboardList,
   GitBranch,
-  History,
   LayoutGrid,
   LogOut,
   Menu,
@@ -48,7 +47,6 @@ const SidebarContent = memo(function SidebarContent({
   const canManageWorkflow = usePermission(PERMISSIONS.WORKFLOW_MANAGE);
   const canReadWorkflow = usePermission(PERMISSIONS.WORKFLOW_READ);
   const canReadUsers = usePermission(PERMISSIONS.USERS_READ);
-  const canReadAudit = usePermission(PERMISSIONS.AUDIT_READ);
   const canReadOrders = usePermission(PERMISSIONS.ORDERS_READ);
   const canCreateOrders = usePermission(PERMISSIONS.ORDERS_CREATE);
   const canReadProductMaster = usePermission(PERMISSIONS.PRODUCT_MASTER_READ);
@@ -71,7 +69,7 @@ const SidebarContent = memo(function SidebarContent({
   }, [stagesQuery.stepGroups, can]);
 
   const initials = useMemo(() => {
-    if (!user?.name) return 'RX';
+    if (!user?.name) return 'SL';
     return user.name
       .split(/\s+/)
       .filter(Boolean)
@@ -129,7 +127,7 @@ const SidebarContent = memo(function SidebarContent({
 
       <div
         className={cn(
-          'rdx-scroll flex-1 overflow-y-auto py-4 space-y-6 transition-[padding] duration-300',
+          'snl-scroll flex-1 overflow-y-auto py-4 space-y-6 transition-[padding] duration-300',
           collapsed ? 'px-2' : 'px-3',
         )}
       >
@@ -214,7 +212,7 @@ const SidebarContent = memo(function SidebarContent({
               )}
             >
               <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
-                Order Process
+                Processes
               </p>
               <span className="text-[10px] font-medium text-ink-subtle">Live sequence</span>
             </div>
@@ -380,7 +378,7 @@ const SidebarContent = memo(function SidebarContent({
           </nav>
         )}
 
-        {(canReadWorkflow || canManageWorkflow || canReadUsers || canReadAudit) && (
+        {(canReadWorkflow || canManageWorkflow || canReadUsers) && (
           <nav aria-label="Administration" className="space-y-1">
             <p
               className={cn(
@@ -394,7 +392,7 @@ const SidebarContent = memo(function SidebarContent({
               <NavLink
                 to="/workflow"
                 onClick={onNavigate}
-                title={collapsed ? 'Process Workflow' : undefined}
+                title={collapsed ? 'Process Builder' : undefined}
                 className={({ isActive }) =>
                   cn(
                     'flex min-h-[44px] items-center gap-3 rounded-xl px-3 text-sm font-medium transition-all duration-200 ease-out active:scale-[0.985]',
@@ -406,7 +404,7 @@ const SidebarContent = memo(function SidebarContent({
                 }
               >
                 <Workflow className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className={cn(collapsed && 'lg:sr-only')}>Process Workflow</span>
+                <span className={cn(collapsed && 'lg:sr-only')}>Process Builder</span>
               </NavLink>
             )}
             {canReadUsers && (
@@ -426,25 +424,6 @@ const SidebarContent = memo(function SidebarContent({
               >
                 <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className={cn(collapsed && 'lg:sr-only')}>Users &amp; Roles</span>
-              </NavLink>
-            )}
-            {canReadAudit && (
-              <NavLink
-                to="/audit"
-                onClick={onNavigate}
-                title={collapsed ? 'Audit Trail' : undefined}
-                className={({ isActive }) =>
-                  cn(
-                    'flex min-h-[44px] items-center gap-3 rounded-xl px-3 text-sm font-medium transition-all duration-200 ease-out active:scale-[0.985]',
-                    collapsed && 'lg:justify-center lg:px-0',
-                    isActive
-                      ? 'bg-primary-soft text-primary ring-1 ring-inset ring-primary-border'
-                      : 'text-ink-muted hover:bg-surface-subtle hover:text-ink',
-                  )
-                }
-              >
-                <History className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className={cn(collapsed && 'lg:sr-only')}>Audit Trail</span>
               </NavLink>
             )}
           </nav>
@@ -516,8 +495,8 @@ export function AppShell() {
 
       <DialogPrimitive.Root open={mobileOpen} onOpenChange={setMobileOpen}>
         <DialogPrimitive.Portal>
-          <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-slate-900/35 backdrop-blur-[2px] lg:hidden data-[state=open]:animate-[rdx-fade-in_220ms_ease-out] data-[state=closed]:animate-[rdx-fade-out_180ms_ease-in]" />
-          <DialogPrimitive.Content className="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] focus:outline-none lg:hidden will-change-transform data-[state=open]:animate-[rdx-drawer-in_260ms_cubic-bezier(0.22,1,0.36,1)] data-[state=closed]:animate-[rdx-drawer-out_200ms_ease-in]">
+          <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-slate-900/35 backdrop-blur-[2px] lg:hidden data-[state=open]:animate-[snl-fade-in_220ms_ease-out] data-[state=closed]:animate-[snl-fade-out_180ms_ease-in]" />
+          <DialogPrimitive.Content className="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] focus:outline-none lg:hidden will-change-transform data-[state=open]:animate-[snl-drawer-in_260ms_cubic-bezier(0.22,1,0.36,1)] data-[state=closed]:animate-[snl-drawer-out_200ms_ease-in]">
             <DialogPrimitive.Title className="sr-only">Main Navigation</DialogPrimitive.Title>
             <DialogPrimitive.Description className="sr-only">
               Navigate between dashboard, dynamic order process stages, and administration.
@@ -544,13 +523,13 @@ export function AppShell() {
           </button>
           <div className="flex items-center gap-2">
             <BrandLogoMark className="h-7 w-7 rounded-lg" />
-            <span className="text-sm font-bold tracking-tight text-ink">Rednex Pharma</span>
+            <span className="text-sm font-bold tracking-tight text-ink">Sanolet</span>
           </div>
           <div className="h-9 w-9" aria-hidden="true" />
         </header>
 
         <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6 lg:p-8">
-          <div key={location.pathname} className="animate-[rdx-enter_200ms_ease-out]">
+          <div key={location.pathname} className="animate-[snl-enter_200ms_ease-out]">
             <Outlet />
           </div>
         </main>

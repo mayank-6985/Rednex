@@ -1,14 +1,14 @@
 import {
-  AuditLogDtoSchema,
   AuthSessionDtoSchema,
   DashboardSummaryDtoSchema,
+  PermissionCatalogGroupDtoSchema,
   ProductBrandDtoSchema,
   ProductLookupsDtoSchema,
   RecentOrderDtoSchema,
   RoleDtoSchema,
   StageDefinitionDtoSchema,
   UserDtoSchema,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import { createRequire } from 'node:module';
@@ -26,7 +26,8 @@ import { GET as productLookupsGet } from '../../app/api/products/lookups/route';
 import { GET as productsGet, POST as productsPost } from '../../app/api/products/route';
 import { GET as productGet, PATCH as productPatch } from '../../app/api/products/[id]/route';
 import { PATCH as productStatusPatch } from '../../app/api/products/[id]/status/route';
-import { GET as stagesGet } from '../../app/api/stages/route';
+import { GET as stagesGet, POST as stagesPost } from '../../app/api/stages/route';
+import { PATCH as stagePatch, DELETE as stageDelete } from '../../app/api/stages/[id]/route';
 import { PATCH as stagesReorderPatch } from '../../app/api/stages/reorder/route';
 import { PATCH as stageParallelPatch } from '../../app/api/stages/[id]/parallel/route';
 import { PATCH as stageTargetDaysPatch } from '../../app/api/stages/[id]/target-days/route';
@@ -37,14 +38,15 @@ import { POST as userResetPasswordPost } from '../../app/api/users/[id]/reset-pa
 import { GET as rolesGet, POST as rolesPost } from '../../app/api/roles/route';
 import { PATCH as rolePatch } from '../../app/api/roles/[id]/route';
 import { GET as permissionsGet } from '../../app/api/permissions/route';
-import { GET as auditLogsGet } from '../../app/api/audit-logs/route';
 import { resetEnvCache } from '@/config/env';
 import { connectToDatabase, disconnectDatabase } from '@/db/connection';
 import { runSeed } from '@/db/seed';
 import { invalidatePermissionCache } from '@/lib/permissionCache';
 import { resetLoginRateLimit } from '@/lib/rateLimiter';
+import { OrderModel } from '@/repositories/order.repository';
 import { RoleModel } from '@/repositories/role.repository';
 import { SessionModel } from '@/repositories/session.repository';
+import { StageDefinitionModel } from '@/repositories/stage.repository';
 import { UserModel } from '@/repositories/user.repository';
 
 const require = createRequire(import.meta.url);
@@ -117,6 +119,187 @@ async function loginAs(email: string, password: string): Promise<SessionAuth> {
   };
 }
 
+function utcDaysAgo(days: number): Date {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - days));
+}
+
+async function seedTestProcessFixtures() {
+  const stageDefs = [
+    { key: 'pis', label: 'PIS', seq: 1, color: 'teal', days: 7, isTerminal: false },
+    { key: 'artwork', label: 'Artwork', seq: 2, color: 'violet', days: 7, isTerminal: false },
+    { key: 'pm_supply', label: 'PM Supply', seq: 3, color: 'sky', days: 15, isTerminal: false },
+    { key: 'production', label: 'Production', seq: 4, color: 'amber', days: 5, isTerminal: false },
+    { key: 'qc', label: 'QC', seq: 5, color: 'cyan', days: 3, isTerminal: false },
+    { key: 'packing', label: 'Packing', seq: 6, color: 'indigo', days: 2, isTerminal: false },
+    { key: 'dispatch', label: 'Dispatch', seq: 7, color: 'orange', days: 2, isTerminal: false },
+    {
+      key: 'dispatched',
+      label: 'Dispatched',
+      seq: 8,
+      color: 'emerald',
+      days: null,
+      isTerminal: true,
+    },
+  ];
+  for (const s of stageDefs) {
+    await StageDefinitionModel.create({
+      key: s.key,
+      label: s.label,
+      description: '',
+      sequence: s.seq,
+      displayOrder: s.seq,
+      isParallel: false,
+      parallelGroupId: null,
+      isSequenceLocked: s.isTerminal,
+      isSystem: false,
+      isTerminal: s.isTerminal,
+      isActive: true,
+      showInSidebar: true,
+      sidebarPath: `/orders?stage=${s.key}`,
+      requiredPermission: `${s.key}:read`,
+      colorToken: s.color,
+      targetDays: s.days,
+      fields: [],
+    });
+  }
+  await RoleModel.updateOne(
+    { key: 'designer' },
+    { $addToSet: { permissions: { $each: ['artwork:read', 'artwork:update'] } } },
+  );
+  await RoleModel.updateOne(
+    { key: 'ppmc' },
+    { $addToSet: { permissions: { $each: ['pis:read', 'pm_supply:read', 'pm_supply:update'] } } },
+  );
+  await RoleModel.updateOne(
+    { key: 'qc' },
+    { $addToSet: { permissions: { $each: ['qc:read', 'qc:update'] } } },
+  );
+
+  await OrderModel.insertMany([
+    {
+      orderNo: 'SNL-BD-2026-12-0001',
+      party: 'Afrinext Overseas',
+      brand: 'Afrimox 250mg',
+      plant: 'Beta',
+      stageKey: 'artwork',
+      status: 'ACTIVE',
+      qaStatus: 'PENDING',
+      orderDate: new Date('2026-12-01T00:00:00Z'),
+      stageStartedAt: utcDaysAgo(9),
+      stageCompletionDays: 7,
+    },
+    {
+      orderNo: 'SNL-GT-2026-11-0014',
+      party: 'Wellona Pharma',
+      brand: 'Wellmet-500',
+      plant: 'General',
+      stageKey: 'qc',
+      status: 'ACTIVE',
+      qaStatus: 'PENDING',
+      orderDate: new Date('2026-11-28T00:00:00Z'),
+      stageStartedAt: utcDaysAgo(1),
+      stageCompletionDays: 3,
+    },
+    {
+      orderNo: 'SNL-BT-2026-11-0012',
+      party: 'Meridian Healthcare',
+      brand: 'Flixin-400',
+      plant: 'Beta',
+      stageKey: 'production',
+      status: 'ACTIVE',
+      qaStatus: 'APPROVED',
+      orderDate: new Date('2026-11-25T00:00:00Z'),
+      stageStartedAt: utcDaysAgo(2),
+      stageCompletionDays: 5,
+    },
+    {
+      orderNo: 'SNL-GC-2026-11-0010',
+      party: 'Weefsel Pharma',
+      brand: 'Panomill D',
+      plant: 'General',
+      stageKey: 'pm_supply',
+      status: 'ACTIVE',
+      qaStatus: 'PENDING',
+      orderDate: new Date('2026-11-22T00:00:00Z'),
+      stageStartedAt: utcDaysAgo(16),
+      stageCompletionDays: 15,
+    },
+    {
+      orderNo: 'SNL-GE-2026-11-0009',
+      party: 'Wellona Pharma',
+      brand: 'Wellodin',
+      plant: 'General',
+      stageKey: 'pis',
+      status: 'ACTIVE',
+      qaStatus: 'NOT_APPLICABLE',
+      orderDate: new Date('2026-11-20T00:00:00Z'),
+      stageStartedAt: utcDaysAgo(7),
+      stageCompletionDays: 7,
+    },
+    {
+      orderNo: 'SNL-BT-2026-11-0008',
+      party: 'NovaCare Exports',
+      brand: 'Cefixim-200',
+      plant: 'Beta',
+      stageKey: 'packing',
+      status: 'ACTIVE',
+      qaStatus: 'APPROVED',
+      orderDate: new Date('2026-11-18T00:00:00Z'),
+      stageStartedAt: utcDaysAgo(3),
+      stageCompletionDays: 2,
+    },
+    {
+      orderNo: 'SNL-GT-2026-11-0005',
+      party: 'Apex Lifesciences',
+      brand: 'Wellpar-650',
+      plant: 'General',
+      stageKey: 'dispatch',
+      status: 'ACTIVE',
+      qaStatus: 'APPROVED',
+      orderDate: new Date('2026-11-14T00:00:00Z'),
+      stageStartedAt: utcDaysAgo(5),
+      stageCompletionDays: 2,
+    },
+    {
+      orderNo: 'SNL-BT-2026-11-0003',
+      party: 'Afrinext Overseas',
+      brand: 'Amoxclav 625',
+      plant: 'Beta',
+      stageKey: 'dispatched',
+      status: 'DISPATCHED',
+      qaStatus: 'APPROVED',
+      orderDate: new Date('2026-11-10T00:00:00Z'),
+      stageStartedAt: utcDaysAgo(10),
+      stageCompletionDays: null,
+    },
+    {
+      orderNo: 'SNL-GT-2026-11-0001',
+      party: 'Solace Pharma',
+      brand: 'Ketowell Cream',
+      plant: 'General',
+      stageKey: 'dispatched',
+      status: 'DISPATCHED',
+      qaStatus: 'APPROVED',
+      orderDate: new Date('2026-11-06T00:00:00Z'),
+      stageStartedAt: utcDaysAgo(15),
+      stageCompletionDays: null,
+    },
+    {
+      orderNo: 'SNL-BT-2026-10-0019',
+      party: 'Vance Medtech',
+      brand: 'Azithro-500',
+      plant: 'Beta',
+      stageKey: 'cancelled',
+      status: 'CANCELLED',
+      qaStatus: 'NOT_APPLICABLE',
+      orderDate: new Date('2026-10-29T00:00:00Z'),
+      stageStartedAt: utcDaysAgo(20),
+      stageCompletionDays: null,
+    },
+  ]);
+}
+
 describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
   beforeAll(async () => {
     replSet = await MongoMemoryReplSet.create({
@@ -124,7 +307,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
       replSet: { count: 1 },
     });
     process.env.MONGODB_URI = replSet.getUri();
-    process.env.MONGODB_DB_NAME = 'rednex_int_test';
+    process.env.MONGODB_DB_NAME = 'sanolet_int_test';
     process.env.SESSION_SECRET = 'integration-test-session-secret-32-chars-plus';
     process.env.ALLOWED_WEB_ORIGINS = ORIGIN;
     process.env.COOKIE_SECURE = 'false';
@@ -143,9 +326,9 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
 
   beforeEach(async () => {
     invalidatePermissionCache();
-    resetLoginRateLimit('127.0.0.1:admin@rednexpharma.com');
-    resetLoginRateLimit('127.0.0.1:priya.nair@rednexpharma.com');
-    resetLoginRateLimit('127.0.0.1:meera.verma@rednexpharma.com');
+    resetLoginRateLimit('127.0.0.1:admin@sanolet.com');
+    resetLoginRateLimit('127.0.0.1:priya.nair@sanolet.com');
+    resetLoginRateLimit('127.0.0.1:meera.verma@sanolet.com');
     const collections = await mongoose.connection.db!.collections();
     for (const col of collections) {
       await col.deleteMany({});
@@ -164,12 +347,12 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
       makeReq('http://127.0.0.1:3001/api/auth/login', {
         method: 'POST',
         origin: 'https://evil.example',
-        body: { email: 'admin@rednexpharma.com', password: 'AdminPassword1!' },
+        body: { email: 'admin@sanolet.com', password: 'AdminPassword1!' },
       }),
     );
     expect(badOriginLogin.status).toBe(403);
 
-    const admin = await loginAs('admin@rednexpharma.com', 'AdminPassword1!');
+    const admin = await loginAs('admin@sanolet.com', 'AdminPassword1!');
     const badCsrf = await usersPost(
       makeReq('http://127.0.0.1:3001/api/users', {
         method: 'POST',
@@ -177,7 +360,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
         csrfOverride: 'tampered-csrf',
         body: {
           name: 'Test',
-          email: 'csrf@rednexpharma.com',
+          email: 'csrf@sanolet.com',
           roleId: '65f000000000000000000002',
           plantScope: 'All',
         },
@@ -199,7 +382,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     const inactive = await loginPost(
       makeReq('http://127.0.0.1:3001/api/auth/login', {
         method: 'POST',
-        body: { email: 'meera.verma@rednexpharma.com', password: 'PurPassword1!' },
+        body: { email: 'meera.verma@sanolet.com', password: 'PurPassword1!' },
       }),
     );
     expect(inactive.status).toBe(403);
@@ -209,7 +392,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
       const failRes = await loginPost(
         makeReq('http://127.0.0.1:3001/api/auth/login', {
           method: 'POST',
-          body: { email: 'priya.nair@rednexpharma.com', password: 'WrongPassword1!' },
+          body: { email: 'priya.nair@sanolet.com', password: 'WrongPassword1!' },
         }),
       );
       expect(failRes.status).toBe(401);
@@ -217,12 +400,34 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     const lockedRes = await loginPost(
       makeReq('http://127.0.0.1:3001/api/auth/login', {
         method: 'POST',
-        body: { email: 'priya.nair@rednexpharma.com', password: 'QaPassword1!' },
+        body: { email: 'priya.nair@sanolet.com', password: 'QaPassword1!' },
       }),
     );
     expect([423, 429]).toContain(lockedRes.status);
 
-    const admin = await loginAs('admin@rednexpharma.com', 'AdminPassword1!');
+    // Clearing IP rate-limiter surfaces DB account lockout (423) directly
+    resetLoginRateLimit('127.0.0.1:priya.nair@sanolet.com');
+    const dbLockedRes = await loginPost(
+      makeReq('http://127.0.0.1:3001/api/auth/login', {
+        method: 'POST',
+        body: { email: 'priya.nair@sanolet.com', password: 'QaPassword1!' },
+      }),
+    );
+    expect(dbLockedRes.status).toBe(423);
+
+    // Unknown email returns generic 401
+    expect(
+      (
+        await loginPost(
+          makeReq('http://127.0.0.1:3001/api/auth/login', {
+            method: 'POST',
+            body: { email: 'nobody@sanolet.com', password: 'WrongPassword1!' },
+          }),
+        )
+      ).status,
+    ).toBe(401);
+
+    const admin = await loginAs('admin@sanolet.com', 'AdminPassword1!');
     const meBefore = await meGet(
       makeReq('http://127.0.0.1:3001/api/auth/me', { auth: admin }),
       emptyCtx,
@@ -252,7 +457,8 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
   });
 
   it('computes dashboard $facet aggregation, locks plant scope, escapes regex, and denies Daily Reporter', async () => {
-    const admin = await loginAs('admin@rednexpharma.com', 'AdminPassword1!');
+    await seedTestProcessFixtures();
+    const admin = await loginAs('admin@sanolet.com', 'AdminPassword1!');
     const res = await dashboardGet(
       makeReq('http://127.0.0.1:3001/api/dashboard/summary?plant=All', { auth: admin }),
       emptyCtx,
@@ -283,7 +489,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     expect(filteredSummary.recentOrders).toHaveLength(1);
 
     // Plant-scoped PPMC user (Beta only) cannot bypass via ?plant=General
-    const ppmc = await loginAs('vikram.shah@rednexpharma.com', 'PpmcPassword1!');
+    const ppmc = await loginAs('vikram.shah@sanolet.com', 'PpmcPassword1!');
     const scopedRes = await dashboardGet(
       makeReq('http://127.0.0.1:3001/api/dashboard/summary?plant=General', { auth: ppmc }),
       emptyCtx,
@@ -302,7 +508,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     expect(regexRes.status).toBe(200);
 
     // Daily Reporter lacks dashboard:read
-    const daily = await loginAs('anjali.rao@rednexpharma.com', 'DailyPassword1!');
+    const daily = await loginAs('anjali.rao@sanolet.com', 'DailyPassword1!');
     const denied = await dashboardGet(
       makeReq('http://127.0.0.1:3001/api/dashboard/summary', { auth: daily }),
       emptyCtx,
@@ -310,10 +516,169 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     expect(denied.status).toBe(403);
   });
 
-  it('reorders dynamic stages, enforces parallel lock transactionally, and writes audit entries', async () => {
-    const admin = await loginAs('admin@rednexpharma.com', 'AdminPassword1!');
-    const qa = await loginAs('priya.nair@rednexpharma.com', 'QaPassword1!');
+  it('starts with 0 static processes, manages dynamic process CRUD + all 7 field types, blocks delete when in use, and enforces parallel locks', async () => {
+    const admin = await loginAs('admin@sanolet.com', 'AdminPassword1!');
+    const qa = await loginAs('priya.nair@sanolet.com', 'QaPassword1!');
 
+    // Fresh seed has ZERO static processes
+    const emptyRes = await stagesGet(
+      makeReq('http://127.0.0.1:3001/api/stages', { auth: admin }),
+      emptyCtx,
+    );
+    expect(emptyRes.status).toBe(200);
+    expect(((await emptyRes.json()) as { data: unknown[] }).data).toEqual([]);
+
+    // Non-admin cannot create dynamic processes
+    expect(
+      (
+        await stagesPost(
+          makeReq('http://127.0.0.1:3001/api/stages', {
+            method: 'POST',
+            auth: qa,
+            body: { label: 'Granulation', fields: [] },
+          }),
+          emptyCtx,
+        )
+      ).status,
+    ).toBe(403);
+
+    // Admin creates custom process with ALL 7 field types
+    const createCustomRes = await stagesPost(
+      makeReq('http://127.0.0.1:3001/api/stages', {
+        method: 'POST',
+        auth: admin,
+        body: {
+          label: 'Granulation Check',
+          description: 'Moisture & blend check',
+          colorToken: 'sky',
+          targetDays: 4,
+          isTerminal: false,
+          showInSidebar: true,
+          fields: [
+            { key: 'operator_name', label: 'Operator Name', type: 'text', required: true },
+            { key: 'moisture_pct', label: 'Moisture %', type: 'number', required: true },
+            {
+              key: 'result',
+              label: 'Result',
+              type: 'select',
+              required: true,
+              options: ['Pass', 'Hold'],
+            },
+            {
+              key: 'checks',
+              label: 'Checks',
+              type: 'multi_select',
+              required: false,
+              options: ['Sieve', 'Blend'],
+            },
+            { key: 'check_date', label: 'Check Date', type: 'date', required: true },
+            { key: 'approved', label: 'Approved', type: 'boolean', required: true },
+            { key: 'remarks', label: 'Remarks', type: 'textarea', required: false },
+          ],
+        },
+      }),
+      emptyCtx,
+    );
+    expect(createCustomRes.status).toBe(201);
+    const createdList = z
+      .array(StageDefinitionDtoSchema)
+      .parse(((await createCustomRes.json()) as { data: unknown }).data);
+    const custom = createdList[0]!;
+    expect(custom.key).toBe('granulation_check');
+    expect(custom.fields).toHaveLength(7);
+
+    // Duplicate process key rejected with 409 STAGE_KEY_EXISTS
+    expect(
+      (
+        await stagesPost(
+          makeReq('http://127.0.0.1:3001/api/stages', {
+            method: 'POST',
+            auth: admin,
+            body: { label: 'Granulation Check', fields: [] },
+          }),
+          emptyCtx,
+        )
+      ).status,
+    ).toBe(409);
+
+    // Dynamic permission catalog exposes granulation_check:read & :update and NO audit:read
+    const catRes = await permissionsGet(
+      makeReq('http://127.0.0.1:3001/api/permissions', { auth: admin }),
+      emptyCtx,
+    );
+    const catalog = z
+      .array(PermissionCatalogGroupDtoSchema)
+      .parse(((await catRes.json()) as { data: unknown }).data);
+    const codes = catalog.flatMap((g) => g.items.map((i) => i.code));
+    expect(codes).toContain('granulation_check:read');
+    expect(codes).toContain('granulation_check:update');
+    expect(codes).not.toContain('audit:read');
+
+    // Grant granulation_check:read to QA role, then delete unused process -> auto-cleans permission from role!
+    const qaRole = await RoleModel.findOne({ key: 'qa' });
+    qaRole!.permissions.push('granulation_check:read');
+    await qaRole!.save();
+
+    // Update process label & verify optimistic concurrency check (409)
+    expect(
+      (
+        await stagePatch(
+          makeReq(`http://127.0.0.1:3001/api/stages/${custom.id}`, {
+            method: 'PATCH',
+            auth: admin,
+            body: { label: 'Stale', version: 99 },
+          }),
+          { params: Promise.resolve({ id: custom.id }) },
+        )
+      ).status,
+    ).toBe(409);
+
+    // Referencing order blocks hard-delete with 409 STAGE_IN_USE
+    const refOrder = await OrderModel.create({
+      orderNo: 'SNL-TEST-REF-0001',
+      party: 'Ref Party',
+      brand: 'Ref Brand',
+      plant: 'Beta',
+      stageKey: custom.key,
+      status: 'ACTIVE',
+      qaStatus: 'NOT_APPLICABLE',
+      orderDate: new Date(),
+      stageStartedAt: new Date(),
+      stageCompletionDays: 4,
+    });
+    const blockedDel = await stageDelete(
+      makeReq(`http://127.0.0.1:3001/api/stages/${custom.id}`, { method: 'DELETE', auth: admin }),
+      { params: Promise.resolve({ id: custom.id }) },
+    );
+    expect(blockedDel.status).toBe(409);
+
+    // Soft-archiving succeeds even when referenced
+    const archiveRes = await stagePatch(
+      makeReq(`http://127.0.0.1:3001/api/stages/${custom.id}`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { isActive: false, version: custom.version },
+      }),
+      { params: Promise.resolve({ id: custom.id }) },
+    );
+    expect(archiveRes.status).toBe(200);
+    const archivedList = z
+      .array(StageDefinitionDtoSchema)
+      .parse(((await archiveRes.json()) as { data: unknown }).data);
+    expect(archivedList[0]?.isActive).toBe(false);
+
+    // Removing reference allows hard delete & cleans stale role permissions
+    await OrderModel.deleteOne({ _id: refOrder._id });
+    const delRes = await stageDelete(
+      makeReq(`http://127.0.0.1:3001/api/stages/${custom.id}`, { method: 'DELETE', auth: admin }),
+      { params: Promise.resolve({ id: custom.id }) },
+    );
+    expect(delRes.status).toBe(200);
+    const refreshedQaRole = await RoleModel.findOne({ key: 'qa' }).lean();
+    expect(refreshedQaRole?.permissions).not.toContain('granulation_check:read');
+
+    // Now seed multi-stage fixture to test reorder & parallel lock transactionally
+    await seedTestProcessFixtures();
     const listRes = await stagesGet(
       makeReq('http://127.0.0.1:3001/api/stages', { auth: admin }),
       emptyCtx,
@@ -403,10 +768,170 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
       emptyCtx,
     );
     expect(lockedAttempt.status).toBe(409);
+
+    // Updating a missing stage or deleting a missing stage returns 404
+    const missingId = '507f1f77bcf86cd799439011';
+    expect(
+      (
+        await stagePatch(
+          makeReq(`http://127.0.0.1:3001/api/stages/${missingId}`, {
+            method: 'PATCH',
+            auth: admin,
+            body: { label: 'Ghost', version: 0 },
+          }),
+          { params: Promise.resolve({ id: missingId }) },
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await stageDelete(
+          makeReq(`http://127.0.0.1:3001/api/stages/${missingId}`, {
+            method: 'DELETE',
+            auth: admin,
+          }),
+          { params: Promise.resolve({ id: missingId }) },
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await stageTargetDaysPatch(
+          makeReq(`http://127.0.0.1:3001/api/stages/${missingId}/target-days`, {
+            method: 'PATCH',
+            auth: admin,
+            body: { targetDays: 3 },
+          }),
+          { params: Promise.resolve({ id: missingId }) },
+        )
+      ).status,
+    ).toBe(404);
+
+    // Terminal stage rejects targetDays updates (409)
+    const terminalStage = paired.find((s) => s.isTerminal)!;
+    expect(
+      (
+        await stageTargetDaysPatch(
+          makeReq(`http://127.0.0.1:3001/api/stages/${terminalStage.id}/target-days`, {
+            method: 'PATCH',
+            auth: admin,
+            body: { targetDays: 3 },
+          }),
+          { params: Promise.resolve({ id: terminalStage.id }) },
+        )
+      ).status,
+    ).toBe(409);
+
+    // Archiving a paired stage unlinks its partner cleanly & hides it from sidebar
+    const currentProd = paired.find((s) => s.id === prod.id)!;
+    const unpairByArchive = await stagePatch(
+      makeReq(`http://127.0.0.1:3001/api/stages/${currentProd.id}`, {
+        method: 'PATCH',
+        auth: admin,
+        body: {
+          description: 'Archived parallel stage',
+          colorToken: 'emerald',
+          showInSidebar: true,
+          isActive: false,
+          version: currentProd.version,
+        },
+      }),
+      { params: Promise.resolve({ id: currentProd.id }) },
+    );
+    expect(unpairByArchive.status).toBe(200);
+    const afterArchivePair = z
+      .array(StageDefinitionDtoSchema)
+      .parse(((await unpairByArchive.json()) as { data: unknown }).data);
+    expect(afterArchivePair.find((s) => s.id === pm.id)?.parallelGroupId).toBeNull();
+    expect(afterArchivePair.find((s) => s.id === currentProd.id)?.showInSidebar).toBe(false);
+
+    // Creating a non-terminal stage inserts ahead of terminal stage; terminal stage forces null targetDays
+    const insertedRes = await stagesPost(
+      makeReq('http://127.0.0.1:3001/api/stages', {
+        method: 'POST',
+        auth: admin,
+        body: {
+          label: 'Pre Dispatch QA',
+          description: 'Inserted before terminal',
+          colorToken: 'sky',
+          targetDays: 2,
+          isTerminal: false,
+          showInSidebar: true,
+          fields: [],
+        },
+      }),
+      emptyCtx,
+    );
+    expect(insertedRes.status).toBe(201);
+    const afterInsert = z
+      .array(StageDefinitionDtoSchema)
+      .parse(((await insertedRes.json()) as { data: unknown }).data);
+    const preQa = afterInsert.find((s) => s.key === 'pre_dispatch_qa')!;
+    const activeAfterInsert = afterInsert.filter((s) => s.isActive);
+    expect(activeAfterInsert[activeAfterInsert.length - 1]?.isTerminal).toBe(true);
+
+    const terminalCustomRes = await stagesPost(
+      makeReq('http://127.0.0.1:3001/api/stages', {
+        method: 'POST',
+        auth: admin,
+        body: {
+          label: 'Archive Handover',
+          colorToken: 'emerald',
+          targetDays: 5,
+          isTerminal: true,
+          showInSidebar: false,
+          fields: [],
+        },
+      }),
+      emptyCtx,
+    );
+    expect(terminalCustomRes.status).toBe(201);
+    const afterTerm = z
+      .array(StageDefinitionDtoSchema)
+      .parse(((await terminalCustomRes.json()) as { data: unknown }).data);
+    expect(afterTerm.find((s) => s.key === 'archive_handover')?.targetDays).toBeNull();
+
+    // Deleting a paired stage unlinks its partner cleanly
+    await OrderModel.deleteMany({});
+    const pairPreQa = await stageParallelPatch(
+      makeReq(`http://127.0.0.1:3001/api/stages/${preQa.id}/parallel`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { isParallel: true },
+      }),
+      { params: Promise.resolve({ id: preQa.id }) },
+    );
+    expect(pairPreQa.status).toBe(200);
+    const pairedBeforeDelete = z
+      .array(StageDefinitionDtoSchema)
+      .parse(((await pairPreQa.json()) as { data: unknown }).data);
+    const partnerStage = pairedBeforeDelete.find(
+      (s) =>
+        s.id !== preQa.id &&
+        s.parallelGroupId === pairedBeforeDelete.find((x) => x.id === preQa.id)?.parallelGroupId,
+    )!;
+    const delPairedRes = await stageDelete(
+      makeReq(`http://127.0.0.1:3001/api/stages/${preQa.id}`, {
+        method: 'DELETE',
+        auth: admin,
+      }),
+      { params: Promise.resolve({ id: preQa.id }) },
+    );
+    expect(delPairedRes.status).toBe(200);
+    const afterDelPaired = z
+      .array(StageDefinitionDtoSchema)
+      .parse(
+        (
+          (await (
+            await stagesGet(makeReq('http://127.0.0.1:3001/api/stages', { auth: admin }), emptyCtx)
+          ).json()) as { data: unknown }
+        ).data,
+      );
+    expect(afterDelPaired.find((s) => s.id === partnerStage.id)?.parallelGroupId).toBeNull();
   });
 
   it('enforces user lifecycle, E11000 race, optimistic concurrency, last-admin, self-demotion, session revocation, and no leaked internals', async () => {
-    const admin = await loginAs('admin@rednexpharma.com', 'AdminPassword1!');
+    const admin = await loginAs('admin@sanolet.com', 'AdminPassword1!');
     const qaRole = await RoleModel.findOne({ key: 'qa' }).lean();
     expect(qaRole).toBeTruthy();
 
@@ -433,7 +958,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
           auth: admin,
           body: {
             name: 'Dr. Race One',
-            email: 'Race@RednexPharma.com',
+            email: 'Race@Sanolet.com',
             roleId: qaRole!._id.toHexString(),
             plantScope: 'Beta',
           },
@@ -446,7 +971,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
           auth: admin,
           body: {
             name: 'Dr. Race Two',
-            email: 'race@rednexpharma.com',
+            email: 'race@sanolet.com',
             roleId: qaRole!._id.toHexString(),
             plantScope: 'Beta',
           },
@@ -465,10 +990,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     expect('passwordHash' in winnerJson.data.user).toBe(false);
 
     // New user must change temporary password before accessing protected endpoints
-    const newUserSession = await loginAs(
-      'race@rednexpharma.com',
-      winnerJson.data.temporaryPassword,
-    );
+    const newUserSession = await loginAs('race@sanolet.com', winnerJson.data.temporaryPassword);
     const blockedDash = await dashboardGet(
       makeReq('http://127.0.0.1:3001/api/dashboard/summary', { auth: newUserSession }),
       emptyCtx,
@@ -573,7 +1095,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     ).toBe(404);
 
     // Self-deactivation & self-demotion / last-admin protection
-    const adminDoc = await UserModel.findOne({ email: 'admin@rednexpharma.com' }).lean();
+    const adminDoc = await UserModel.findOne({ email: 'admin@sanolet.com' }).lean();
     const selfDeact = await userStatusPatch(
       makeReq(`http://127.0.0.1:3001/api/users/${admin.userId}/status`, {
         method: 'PATCH',
@@ -604,7 +1126,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     expect(listRes.status).toBe(200);
     const listBody = (await listRes.json()) as { data: unknown[]; meta: { total: number } };
     expect(listBody.meta.total).toBe(1);
-    expect(UserDtoSchema.parse(listBody.data[0]).email).toBe('race@rednexpharma.com');
+    expect(UserDtoSchema.parse(listBody.data[0]).email).toBe('race@sanolet.com');
 
     const badRoleFilter = await usersGet(
       makeReq('http://127.0.0.1:3001/api/users?roleId=not-an-objectid', { auth: admin }),
@@ -613,9 +1135,9 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     expect(((await badRoleFilter.json()) as { meta: { total: number } }).meta.total).toBe(0);
   });
 
-  it('manages custom roles, blocks privilege escalation, protects Admin system role, invalidates permission cache, and guards audit logs', async () => {
-    const admin = await loginAs('admin@rednexpharma.com', 'AdminPassword1!');
-    const qa = await loginAs('priya.nair@rednexpharma.com', 'QaPassword1!');
+  it('manages custom roles, blocks privilege escalation, protects Admin system role, and invalidates permission cache', async () => {
+    const admin = await loginAs('admin@sanolet.com', 'AdminPassword1!');
+    const qa = await loginAs('priya.nair@sanolet.com', 'QaPassword1!');
 
     const preflight = healthOptions(
       makeReq('http://127.0.0.1:3001/api/health', { method: 'OPTIONS' }),
@@ -666,9 +1188,9 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
         method: 'POST',
         auth: admin,
         body: {
-          name: 'Audit Reviewer',
-          description: 'Reads audit logs',
-          permissions: ['audit:read'],
+          name: 'Process Reviewer',
+          description: 'Reads orders and dashboard',
+          permissions: ['dashboard:read', 'orders:read'],
         },
       }),
       emptyCtx,
@@ -682,13 +1204,13 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
       makeReq('http://127.0.0.1:3001/api/roles', {
         method: 'POST',
         auth: admin,
-        body: { name: 'Audit Reviewer', description: 'Dup', permissions: [] },
+        body: { name: 'Process Reviewer', description: 'Dup', permissions: [] },
       }),
       emptyCtx,
     );
     expect(dupRoleRes.status).toBe(409);
 
-    // Privilege escalation: delegated manager with roles:manage cannot grant audit:read they lack
+    // Privilege escalation: delegated manager with roles:manage cannot grant orders:cancel they lack
     const mgrRoleRes = await rolesPost(
       makeReq('http://127.0.0.1:3001/api/roles', {
         method: 'POST',
@@ -708,7 +1230,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
         auth: admin,
         body: {
           name: 'Sub Manager',
-          email: 'submgr@rednexpharma.com',
+          email: 'submgr@sanolet.com',
           roleId: mgrRole.id,
           plantScope: 'All',
         },
@@ -716,7 +1238,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
       emptyCtx,
     );
     const mgrJson = (await mgrCreateRes.json()) as { data: { temporaryPassword: string } };
-    const mgrSession = await loginAs('submgr@rednexpharma.com', mgrJson.data.temporaryPassword);
+    const mgrSession = await loginAs('submgr@sanolet.com', mgrJson.data.temporaryPassword);
     await changePasswordPost(
       makeReq('http://127.0.0.1:3001/api/auth/change-password', {
         method: 'POST',
@@ -729,7 +1251,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
       makeReq('http://127.0.0.1:3001/api/roles', {
         method: 'POST',
         auth: mgrSession,
-        body: { name: 'Super Hack', description: 'Escalate', permissions: ['audit:read'] },
+        body: { name: 'Super Hack', description: 'Escalate', permissions: ['orders:cancel'] },
       }),
       emptyCtx,
     );
@@ -740,7 +1262,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
         auth: mgrSession,
         body: {
           name: 'Escalate User',
-          email: 'esc@rednexpharma.com',
+          email: 'esc@sanolet.com',
           roleId: adminRole.id,
           plantScope: 'All',
         },
@@ -776,34 +1298,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
       ).status,
     ).toBe(403);
 
-    // Audit log check: non-admin denied, admin sees created role audit entry
-    expect(
-      (await auditLogsGet(makeReq('http://127.0.0.1:3001/api/audit-logs', { auth: qa }), emptyCtx))
-        .status,
-    ).toBe(403);
-    const auditRes = await auditLogsGet(
-      makeReq(
-        `http://127.0.0.1:3001/api/audit-logs?targetResource=role&targetId=${createdRole.id}`,
-        {
-          auth: admin,
-        },
-      ),
-      emptyCtx,
-    );
-    expect(auditRes.status).toBe(200);
-    const auditBody = (await auditRes.json()) as { data: unknown[] };
-    expect(auditBody.data.length).toBeGreaterThanOrEqual(1);
-    AuditLogDtoSchema.parse(auditBody.data[0]);
-
-    // Additional boundary coverage: invalid query, invalid/missing IDs, updateRole 404 & escalation
-    expect(
-      (
-        await auditLogsGet(
-          makeReq('http://127.0.0.1:3001/api/audit-logs?page=0', { auth: admin }),
-          emptyCtx,
-        )
-      ).status,
-    ).toBe(400);
+    // Additional boundary coverage: invalid/missing IDs, updateRole 404 & escalation
     expect(
       (
         await userPatch(
@@ -846,7 +1341,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
           makeReq(`http://127.0.0.1:3001/api/roles/${createdRole.id}`, {
             method: 'PATCH',
             auth: mgrSession,
-            body: { permissions: ['audit:read'] },
+            body: { permissions: ['orders:cancel'] },
           }),
           { params: Promise.resolve({ id: createdRole.id }) },
         )
@@ -854,7 +1349,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     ).toBe(403);
 
     // Valid role change for a regular user
-    const qcUser = await UserModel.findOne({ email: 'rajesh.mehta@rednexpharma.com' }).lean();
+    const qcUser = await UserModel.findOne({ email: 'rajesh.mehta@sanolet.com' }).lean();
     const roleChanged = await userPatch(
       makeReq(`http://127.0.0.1:3001/api/users/${qcUser!._id.toHexString()}`, {
         method: 'PATCH',
@@ -867,7 +1362,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
 
     // Update QA user status to inactive -> active session should immediately fail 401
     await UserModel.updateOne(
-      { email: 'priya.nair@rednexpharma.com' },
+      { email: 'priya.nair@sanolet.com' },
       { $set: { status: 'inactive' } },
     );
     expect(
@@ -886,21 +1381,22 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
 
     const orphanRoleId = new mongoose.Types.ObjectId();
     await UserModel.updateOne(
-      { email: 'rajesh.mehta@rednexpharma.com' },
+      { email: 'rajesh.mehta@sanolet.com' },
       { $set: { roleId: orphanRoleId } },
     );
-    const qcSession = await loginAs('rajesh.mehta@rednexpharma.com', 'QcPassword1!');
+    const qcSession = await loginAs('rajesh.mehta@sanolet.com', 'QcPassword1!');
     expect(
       (await meGet(makeReq('http://127.0.0.1:3001/api/auth/me', { auth: qcSession }), emptyCtx))
         .status,
     ).toBe(403);
   });
 
-  it('tracks stage completion days & SLA overdue status, restricted cleanly to Admin edits', async () => {
-    const admin = await loginAs('admin@rednexpharma.com', 'AdminPassword1!');
-    const designer = await loginAs('neha.kulkarni@rednexpharma.com', 'DesignPassword1!');
-    const ppmc = await loginAs('vikram.shah@rednexpharma.com', 'PpmcPassword1!');
-    const daily = await loginAs('anjali.rao@rednexpharma.com', 'DailyPassword1!');
+  it('supports dynamic stage targetDays updates and order SLA tracking with RBAC isolation', async () => {
+    await seedTestProcessFixtures();
+    const admin = await loginAs('admin@sanolet.com', 'AdminPassword1!');
+    const designer = await loginAs('neha.kulkarni@sanolet.com', 'DesignPassword1!');
+    const ppmc = await loginAs('vikram.shah@sanolet.com', 'PpmcPassword1!');
+    const daily = await loginAs('anjali.rao@sanolet.com', 'DailyPassword1!');
 
     // List stages and update completion days (Admin only)
     const stagesRes = await stagesGet(
@@ -987,7 +1483,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     const artworkOrders = z
       .array(RecentOrderDtoSchema)
       .parse(((await artworkRes.json()) as { data: unknown }).data);
-    const artworkOrder = artworkOrders.find((o) => o.orderNo === 'RDX-BD-2026-12-0001')!;
+    const artworkOrder = artworkOrders.find((o) => o.orderNo === 'SNL-BD-2026-12-0001')!;
     expect(artworkOrder.slaLabel).toMatch(/overdue by \d+ day/i);
 
     // Filter due_soon & search on GET /api/orders + 404 on missing order SLA patch
@@ -1071,24 +1567,13 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     );
     expect(patchedDto.stageCompletionDays).toBe(30);
     expect(patchedDto.slaState).toBe('on_track');
-
-    // Audit entries recorded for stage & order SLA edits
-    const slaAudits = await auditLogsGet(
-      makeReq('http://127.0.0.1:3001/api/audit-logs?targetResource=order', { auth: admin }),
-      emptyCtx,
-    );
-    expect(slaAudits.status).toBe(200);
-    const parsedAudits = z
-      .array(AuditLogDtoSchema)
-      .parse(((await slaAudits.json()) as { data: unknown }).data);
-    expect(parsedAudits.some((a) => a.action === 'order_sla_update')).toBe(true);
   });
 
   it('serves Product Master CRUD, lookups, conditional rules, optimistic concurrency, IDOR & RBAC', async () => {
-    const admin = await loginAs('admin@rednexpharma.com', 'AdminPassword1!');
-    const designer = await loginAs('neha.kulkarni@rednexpharma.com', 'DesignPassword1!');
-    const ppmc = await loginAs('vikram.shah@rednexpharma.com', 'PpmcPassword1!');
-    const daily = await loginAs('anjali.rao@rednexpharma.com', 'DailyPassword1!');
+    const admin = await loginAs('admin@sanolet.com', 'AdminPassword1!');
+    const designer = await loginAs('neha.kulkarni@sanolet.com', 'DesignPassword1!');
+    const ppmc = await loginAs('vikram.shah@sanolet.com', 'PpmcPassword1!');
+    const daily = await loginAs('anjali.rao@sanolet.com', 'DailyPassword1!');
 
     // Daily reporter denied lookups & products
     expect(
@@ -1191,7 +1676,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
       drySyrupCapSpec: {
         typeOfCap: 'Plastic' as const,
         plainOrPrinted: 'Printed' as const,
-        printedRemark: 'Rednex Seal',
+        printedRemark: 'Sanolet Seal',
         diameterOfCap: '28' as const,
       },
       labelSpec: {
@@ -1502,11 +1987,11 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     expect(pmRoleRes.status).toBe(201);
     const pmRole = RoleDtoSchema.parse(((await pmRoleRes.json()) as { data: unknown }).data);
     await UserModel.updateOne(
-      { email: 'vikram.shah@rednexpharma.com' },
+      { email: 'vikram.shah@sanolet.com' },
       { $set: { roleId: new mongoose.Types.ObjectId(pmRole.id) } },
     );
     invalidatePermissionCache(ppmc.userId);
-    const betaMgr = await loginAs('vikram.shah@rednexpharma.com', 'PpmcPassword1!');
+    const betaMgr = await loginAs('vikram.shah@sanolet.com', 'PpmcPassword1!');
     expect(
       (
         await productsPost(
@@ -1531,16 +2016,5 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
         )
       ).status,
     ).toBe(403);
-
-    // Audit trail captures Product Master actions
-    const productAudits = await auditLogsGet(
-      makeReq('http://127.0.0.1:3001/api/audit-logs?targetResource=product', { auth: admin }),
-      emptyCtx,
-    );
-    expect(productAudits.status).toBe(200);
-    const pAuditList = z
-      .array(AuditLogDtoSchema)
-      .parse(((await productAudits.json()) as { data: unknown }).data);
-    expect(pAuditList.length).toBeGreaterThanOrEqual(3);
   });
 });

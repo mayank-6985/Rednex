@@ -1,8 +1,8 @@
 import { timingSafeEqual } from 'node:crypto';
-import { type ApiErrorCode } from '@rednex/contracts';
+import { type ApiErrorCode } from '@sanolet/contracts';
 import { NextResponse } from 'next/server';
 
-export const SESSION_COOKIE_NAME = 'rdx_session';
+export const SESSION_COOKIE_NAME = 'snl_session';
 
 export function isOriginAllowed(origin: string | null, allowedOrigins: readonly string[]): boolean {
   if (!origin) return false;

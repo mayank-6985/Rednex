@@ -10,7 +10,7 @@ import {
   type ShelfLifeMonths,
   calculateRequiredFoils,
   isBoxStripProductType,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { ArrowLeft, Search, ShieldAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';

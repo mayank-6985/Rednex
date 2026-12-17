@@ -1,4 +1,4 @@
-import { CreateUserRequestSchema, PERMISSIONS, UserListQuerySchema } from '@rednex/contracts';
+import { CreateUserRequestSchema, PERMISSIONS, UserListQuerySchema } from '@sanolet/contracts';
 import { parseJsonBody, parseSearchQuery } from '@/lib/validation';
 import { jsonOk } from '@/middleware/security';
 import { createPreflightHandler, withAuth } from '@/middleware/withAuth';

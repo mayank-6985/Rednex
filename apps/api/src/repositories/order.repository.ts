@@ -1,5 +1,4 @@
 import {
-  ORDER_STAGE_KEYS,
   type OrderBadgeDto,
   type OrderBrandSnapshot,
   type OrderCommentDto,
@@ -15,11 +14,11 @@ import {
   type StageStatusValue,
   computeStageSlaStatus,
   formatOrderQtyDisplay,
-  getStageReadPermission,
-  getStageUpdatePermission,
+  getProcessReadPermission,
+  getProcessUpdatePermission,
   hasPermission,
   PERMISSIONS,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import mongoose, { type FilterQuery, type Model, Schema, type Types } from 'mongoose';
 import { type StageDefinitionDoc } from './stage.repository';
 
@@ -180,7 +179,9 @@ export function mapOrderDocToDto(
   if (order.status === 'CANCELLED') {
     badges.push({ label: 'Cancelled', tone: 'danger' });
   } else if (order.status === 'DISPATCHED') {
-    badges.push({ label: 'Dispatched', tone: 'success' });
+    badges.push({ label: stage?.label ?? 'Dispatched', tone: 'success' });
+  } else if (order.stageKey === 'unassigned') {
+    badges.push({ label: 'No Process Assigned', tone: 'neutral' });
   } else {
     badges.push({ label: stage?.label ?? order.stageKey, tone: 'primary' });
   }
@@ -213,7 +214,12 @@ export function mapOrderDocToDto(
     qtyNos: order.qtyNos ?? null,
     qtyDisplay,
     stageKey: order.stageKey,
-    stageLabel: order.status === 'CANCELLED' ? 'Cancelled' : (stage?.label ?? order.stageKey),
+    stageLabel:
+      order.status === 'CANCELLED'
+        ? 'Cancelled'
+        : order.stageKey === 'unassigned'
+          ? 'Unassigned'
+          : (stage?.label ?? order.stageKey),
     stageColorToken: stage?.colorToken ?? 'slate',
     status: order.status,
     qaStatus: order.qaStatus,
@@ -232,12 +238,13 @@ export function mapOrderDocToDto(
 /**
  * Maps an OrderDoc to SalesOrderDetailDto with strict server-side redaction:
  * - `rate` & `amount` are stripped unless actor holds `orders:rate:read` (or `*`).
- * - `stageData` contains ONLY stages the actor is authorized to read/update.
+ * - `stageData` contains ONLY dynamic processes the actor is authorized to read/update.
  */
 export function mapOrderDocToDetailDto(
   order: OrderDoc,
   stage: Pick<StageDefinitionDoc, 'key' | 'label' | 'colorToken' | 'targetDays'> | undefined,
   actorPermissions: ReadonlySet<string>,
+  allStages: readonly Pick<StageDefinitionDoc, 'key' | 'isActive' | 'displayOrder'>[] = [],
 ): SalesOrderDetailDto {
   const base = mapOrderDocToDto(order, stage);
   const canViewRates = hasPermission(actorPermissions, PERMISSIONS.ORDERS_RATE_READ);
@@ -246,30 +253,46 @@ export function mapOrderDocToDetailDto(
   const editableStageKeys: string[] = [];
   const rawStageData = order.stageData ?? {};
   const filteredStageData: Record<string, Record<string, unknown>> = {};
+  const rawStatuses = order.stageStatuses ?? {};
+  const normalizedStatuses: Record<string, StageStatusValue> = {};
 
-  for (const key of ORDER_STAGE_KEYS) {
-    const readPerm = getStageReadPermission(key);
-    const updatePerm = getStageUpdatePermission(key);
-    const canRead = Boolean(readPerm && hasPermission(actorPermissions, readPerm));
-    const canUpdate = Boolean(updatePerm && hasPermission(actorPermissions, updatePerm));
+  const orderedStageKeys = [...allStages]
+    .sort((a, b) => a.displayOrder - b.displayOrder)
+    .map((s) => s.key);
+  const stageKeySet = new Set(orderedStageKeys);
+  const activeStageKeySet = new Set(allStages.filter((s) => s.isActive).map((s) => s.key));
+
+  // Include historical keys persisted on the order even if a process was archived later.
+  for (const key of Object.keys(rawStageData)) {
+    if (!stageKeySet.has(key)) {
+      stageKeySet.add(key);
+      orderedStageKeys.push(key);
+    }
+  }
+  for (const key of Object.keys(rawStatuses)) {
+    if (!stageKeySet.has(key)) {
+      stageKeySet.add(key);
+      orderedStageKeys.push(key);
+    }
+  }
+
+  for (const key of orderedStageKeys) {
+    const readPerm = getProcessReadPermission(key);
+    const updatePerm = getProcessUpdatePermission(key);
+    const canRead = hasPermission(actorPermissions, readPerm);
+    const canUpdate = hasPermission(actorPermissions, updatePerm);
     if (canRead || canUpdate) {
       accessibleStageKeys.push(key);
       filteredStageData[key] =
         rawStageData[key] && typeof rawStageData[key] === 'object' ? rawStageData[key] : {};
     }
-    if (canUpdate) {
+    if (canUpdate && activeStageKeySet.has(key)) {
       editableStageKeys.push(key);
     }
-  }
 
-  const rawStatuses = order.stageStatuses ?? {};
-  const normalizedStatuses: Record<string, StageStatusValue> = {};
-  for (const key of ORDER_STAGE_KEYS) {
     const val = rawStatuses[key];
     if (val === 'upcoming' || val === 'in_progress' || val === 'completed') {
       normalizedStatuses[key] = val;
-    } else if (key === 'qa') {
-      normalizedStatuses[key] = order.qaStatus === 'APPROVED' ? 'completed' : 'in_progress';
     } else if (order.status === 'DISPATCHED') {
       normalizedStatuses[key] = 'completed';
     } else if (order.stageKey === key && order.status === 'ACTIVE') {
@@ -379,6 +402,27 @@ export const orderRepository = {
 
   async findById(id: string, session?: mongoose.ClientSession) {
     return OrderModel.findById(id, null, { session }).lean<OrderDoc | null>();
+  },
+
+  async countReferencingStage(stageKey: string, session?: mongoose.ClientSession): Promise<number> {
+    const key = stageKey.trim().toLowerCase();
+    return OrderModel.countDocuments(
+      {
+        $or: [
+          { stageKey: key },
+          { [`stageStatuses.${key}`]: { $in: ['in_progress', 'completed'] } },
+          { [`stageData.${key}`]: { $exists: true, $ne: {} } },
+        ],
+      },
+      { session },
+    );
+  },
+
+  async countByStageReferences(stageKeys: readonly string[]): Promise<Map<string, number>> {
+    const entries = await Promise.all(
+      stageKeys.map(async (key) => [key, await this.countReferencingStage(key)] as const),
+    );
+    return new Map(entries);
   },
 
   async findMaxOrderSequenceForPrefix(

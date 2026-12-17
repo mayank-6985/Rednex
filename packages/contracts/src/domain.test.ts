@@ -3,14 +3,15 @@ import { LoginRequestSchema, ChangePasswordRequestSchema } from './auth';
 import { CreateUserRequestSchema, UpdateUserRequestSchema, UserListQuerySchema } from './users';
 import { CreateRoleRequestSchema, UpdateRoleRequestSchema } from './roles';
 import { DashboardSummaryQuerySchema } from './dashboard';
-import { AuditLogListQuerySchema } from './audit';
 
 describe('domain request contracts', () => {
   it('validates login and rejects NoSQL operator injection', () => {
-    expect(LoginRequestSchema.parse({ email: '  Admin@Rednex.io ', password: 'secret' })).toEqual({
-      email: 'admin@rednex.io',
-      password: 'secret',
-    });
+    expect(LoginRequestSchema.parse({ email: '  Admin@Sanolet.com ', password: 'secret' })).toEqual(
+      {
+        email: 'admin@sanolet.com',
+        password: 'secret',
+      },
+    );
     expect(() => LoginRequestSchema.parse({ email: { $ne: '' }, password: 'x' })).toThrow();
     expect(() =>
       LoginRequestSchema.parse({ email: 'a@b.com', password: 'x', extra: true }),
@@ -48,13 +49,13 @@ describe('domain request contracts', () => {
     expect(
       CreateUserRequestSchema.parse({
         name: '  Dr. Priya Patel ',
-        email: 'PRIYA@rednex.io',
+        email: 'PRIYA@sanolet.com',
         roleId: '507f1f77bcf86cd799439011',
         plantScope: 'Beta',
       }),
     ).toEqual({
       name: 'Dr. Priya Patel',
-      email: 'priya@rednex.io',
+      email: 'priya@sanolet.com',
       roleId: '507f1f77bcf86cd799439011',
       plantScope: 'Beta',
     });
@@ -71,12 +72,12 @@ describe('domain request contracts', () => {
     ).toEqual({ name: 'Renamed', version: 2 });
   });
 
-  it('validates role, dashboard query, and audit query schemas', () => {
+  it('validates role and dashboard query schemas including dynamic process permissions', () => {
     expect(
       CreateRoleRequestSchema.parse({
-        name: 'Quality Auditor',
-        description: 'Read-only access to dashboard and audit trail',
-        permissions: ['dashboard:read', 'audit:read'],
+        name: 'Quality Reviewer',
+        description: 'Read-only access to dashboard and custom process',
+        permissions: ['dashboard:read', 'granulation:read', 'granulation:update'],
       }),
     ).toBeTruthy();
     expect(() =>
@@ -85,10 +86,5 @@ describe('domain request contracts', () => {
       }),
     ).toThrow();
     expect(DashboardSummaryQuerySchema.parse({ plant: 'Beta' })).toEqual({ plant: 'Beta' });
-    expect(AuditLogListQuerySchema.parse({ targetResource: 'stage' })).toEqual({
-      page: 1,
-      limit: 20,
-      targetResource: 'stage',
-    });
   });
 });

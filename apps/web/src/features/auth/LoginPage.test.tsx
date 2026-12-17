@@ -27,7 +27,7 @@ describe('LoginPage and ChangePasswordPage', () => {
     const results = await axe(container);
     expect(results).toHaveNoViolations();
 
-    await user.type(screen.getByLabelText(/email address/i), 'admin@rednexpharma.com');
+    await user.type(screen.getByLabelText(/email address/i), 'admin@sanolet.com');
     await user.type(screen.getByLabelText(/^password$/i), 'AdminPassword1!');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
 
@@ -45,7 +45,7 @@ describe('LoginPage and ChangePasswordPage', () => {
       { route: '/login' },
     );
 
-    await user.type(screen.getByLabelText(/email address/i), 'admin@rednexpharma.com');
+    await user.type(screen.getByLabelText(/email address/i), 'admin@sanolet.com');
     await user.type(screen.getByLabelText(/^password$/i), 'WrongPass123!');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
 
@@ -68,7 +68,7 @@ describe('LoginPage and ChangePasswordPage', () => {
       { route: '/login' },
     );
 
-    await user.type(screen.getByLabelText(/email address/i), 'admin@rednexpharma.com');
+    await user.type(screen.getByLabelText(/email address/i), 'admin@sanolet.com');
     await user.type(screen.getByLabelText(/^password$/i), 'AdminPassword1!');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
 
@@ -91,7 +91,7 @@ describe('LoginPage and ChangePasswordPage', () => {
 
     renderWithProviders(<AppRouter />, { route: '/login' });
 
-    await user.type(await screen.findByLabelText(/email address/i), 'admin@rednexpharma.com');
+    await user.type(await screen.findByLabelText(/email address/i), 'admin@sanolet.com');
     await user.type(screen.getByLabelText(/^password$/i), 'AdminPassword1!');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
 

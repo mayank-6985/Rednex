@@ -1,5 +1,4 @@
 import {
-  AuditLogDtoSchema,
   AuthSessionDtoSchema,
   DashboardSummaryDtoSchema,
   NextOrderNumberDtoSchema,
@@ -10,20 +9,20 @@ import {
   SalesOrderDetailDtoSchema,
   StageDefinitionDtoSchema,
   UserDtoSchema,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { apiRequest } from '@/shared/api/apiClient';
 import { resetMockState } from './msw/mockDb';
 
-describe('MSW contract verification against @rednex/contracts', () => {
+describe('MSW contract verification against @sanolet/contracts', () => {
   beforeEach(() => {
     resetMockState();
   });
 
   it('validates all MSW mock endpoints strictly against shared zod schemas', async () => {
     const me = await apiRequest('/api/auth/me', { schema: AuthSessionDtoSchema });
-    expect(me.data.user.email).toBe('admin@rednexpharma.com');
+    expect(me.data.user.email).toBe('admin@sanolet.com');
 
     const stages = await apiRequest('/api/stages', { schema: z.array(StageDefinitionDtoSchema) });
     expect(stages.data.length).toBe(8);
@@ -42,10 +41,8 @@ describe('MSW contract verification against @rednex/contracts', () => {
     const catalog = await apiRequest('/api/permissions', {
       schema: z.array(PermissionCatalogGroupDtoSchema),
     });
-    expect(catalog.data.length).toBeGreaterThan(0);
-
-    const audit = await apiRequest('/api/audit-logs', { schema: z.array(AuditLogDtoSchema) });
-    expect(audit.data.length).toBeGreaterThan(0);
+    expect(catalog.data.some((g) => g.groupKey === 'processes')).toBe(true);
+    expect(catalog.data.flatMap((g) => g.items.map((i) => i.code))).not.toContain('audit:read');
 
     const lookups = await apiRequest('/api/products/lookups', {
       schema: ProductLookupsDtoSchema,
@@ -61,11 +58,11 @@ describe('MSW contract verification against @rednex/contracts', () => {
       query: { plant: 'Beta', productType: 'Tablet', orderDate: '2026-12-15' },
       schema: NextOrderNumberDtoSchema,
     });
-    expect(nextNo.data.nextOrderNo).toBe('RED-BT-2026-12-0001');
+    expect(nextNo.data.nextOrderNo).toBe('SNL-BT-2026-12-0001');
 
     const orderDetail = await apiRequest('/api/orders/65c000000000000000000001', {
       schema: SalesOrderDetailDtoSchema,
     });
-    expect(orderDetail.data.orderNo).toBe('RDX-BD-2026-12-0001');
+    expect(orderDetail.data.orderNo).toBe('SNL-BD-2026-12-0001');
   });
 });

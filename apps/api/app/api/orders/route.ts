@@ -1,4 +1,8 @@
-import { CreateSalesOrderInputSchema, OrdersListQuerySchema, PERMISSIONS } from '@rednex/contracts';
+import {
+  CreateSalesOrderInputSchema,
+  OrdersListQuerySchema,
+  PERMISSIONS,
+} from '@sanolet/contracts';
 import { buildPaginationMeta } from '@/lib/queryHelpers';
 import { parseJsonBody, parseSearchQuery } from '@/lib/validation';
 import { jsonOk } from '@/middleware/security';

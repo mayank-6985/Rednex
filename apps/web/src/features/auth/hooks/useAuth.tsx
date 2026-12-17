@@ -4,7 +4,7 @@ import {
   type ChangePasswordRequest,
   type LoginRequest,
   hasPermission,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';

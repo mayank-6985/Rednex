@@ -7,9 +7,10 @@ import {
   type UpdateOrderStageInput,
   type UpdateOrderStageSlaInput,
   type UpdateSalesOrderInput,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { dashboardQueryKeys } from '@/features/dashboard/hooks/useDashboardSummary';
+import { stagesQueryKeys } from '@/features/workflow/hooks/useStages';
 import {
   addOrderComment,
   cancelOrder,
@@ -69,6 +70,7 @@ export function useCreateOrder() {
       queryClient.setQueryData(ordersQueryKeys.detail(created.id), created);
       void queryClient.invalidateQueries({ queryKey: ordersQueryKeys.all });
       void queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: stagesQueryKeys.all });
     },
   });
 }
@@ -109,6 +111,7 @@ export function useUpdateOrderStage(orderId: string) {
       queryClient.setQueryData(ordersQueryKeys.detail(orderId), updated);
       void queryClient.invalidateQueries({ queryKey: ordersQueryKeys.all });
       void queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: stagesQueryKeys.all });
     },
   });
 }

@@ -2,7 +2,7 @@ import {
   type BottleType,
   type PackingMasterDto,
   type TabletShapeMasterDto,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { useId } from 'react';
 import { Input, Select } from '@/shared/components/ui/primitives';
 import { cn } from '@/shared/lib/utils';

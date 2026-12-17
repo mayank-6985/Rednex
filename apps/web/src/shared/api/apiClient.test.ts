@@ -52,7 +52,7 @@ describe('apiClient', () => {
     await expect(
       apiRequest('/api/test-fail', {
         method: 'POST',
-        body: { email: 'dup@rednex.io' },
+        body: { email: 'dup@sanolet.com' },
         schema: z.unknown(),
       }),
     ).rejects.toMatchObject({

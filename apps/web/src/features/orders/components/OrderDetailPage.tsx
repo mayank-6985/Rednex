@@ -3,7 +3,7 @@ import {
   SHELF_LIFE_MONTHS_OPTIONS,
   type ShelfLifeMonths,
   humanizeLabel,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { ArrowLeft, Download, Pencil, Send, ShieldAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';

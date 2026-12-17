@@ -1,10 +1,10 @@
 services:
   - type: web
-    name: rednex-api
+    name: sanolet-api
     runtime: node
     plan: free
-    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @rednex/contracts build && pnpm --filter @rednex/api build
-    startCommand: pnpm --filter @rednex/api exec next start -H 0.0.0.0 -p $PORT
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @sanolet/contracts build && pnpm --filter @sanolet/api build
+    startCommand: pnpm --filter @sanolet/api exec next start -H 0.0.0.0 -p $PORT
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
@@ -13,10 +13,10 @@ services:
       - key: MONGODB_URI
         sync: false
       - key: MONGODB_DB_NAME
-        value: rednex
+        value: sanolet
       - key: SESSION_SECRET
         generateValue: true
-      # Exact frontend origin (no trailing slash), e.g. https://rednex-web.onrender.com
+      # Exact frontend origin (no trailing slash), e.g. https://sanolet-web.onrender.com
       - key: ALLOWED_WEB_ORIGINS
         sync: false
       - key: COOKIE_SECURE
@@ -26,15 +26,15 @@ services:
         value: none
 
   - type: web
-    name: rednex-web
+    name: sanolet-web
     runtime: static
-    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @rednex/contracts build && pnpm --filter @rednex/web build
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @sanolet/contracts build && pnpm --filter @sanolet/web build
     staticPublishPath: apps/web/dist
     routes:
       - type: rewrite
         source: /*
         destination: /index.html
     envVars:
-      # Exact API origin (no trailing slash), e.g. https://rednex-api.onrender.com
+      # Exact API origin (no trailing slash), e.g. https://sanolet-api.onrender.com
       - key: VITE_API_BASE_URL
         sync: false

@@ -1,6 +1,5 @@
-import { type CreateRoleRequest, type UpdateRoleRequest } from '@rednex/contracts';
+import { type CreateRoleRequest, type UpdateRoleRequest } from '@sanolet/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { auditQueryKeys } from '@/features/audit/hooks/useAuditLogs';
 import { authQueryKeys } from '@/features/auth/hooks/useAuth';
 import {
   createRole,
@@ -39,7 +38,6 @@ export function useCreateRole() {
     mutationFn: (payload: CreateRoleRequest) => createRole(payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: rolesQueryKeys.all });
-      void queryClient.invalidateQueries({ queryKey: auditQueryKeys.all });
     },
   });
 }
@@ -52,7 +50,6 @@ export function useUpdateRole() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: rolesQueryKeys.all });
       void queryClient.invalidateQueries({ queryKey: authQueryKeys.me() });
-      void queryClient.invalidateQueries({ queryKey: auditQueryKeys.all });
     },
   });
 }

@@ -41,7 +41,7 @@ describe('UsersPage and Roles & Permissions matrix', () => {
 
     const dialog = screen.getByRole('dialog');
     await user.type(within(dialog).getByLabelText(/full name/i), 'Dr. Kavya Rao');
-    await user.type(within(dialog).getByLabelText(/email address/i), 'kavya.rao@rednexpharma.com');
+    await user.type(within(dialog).getByLabelText(/email address/i), 'kavya.rao@sanolet.com');
     await user.selectOptions(within(dialog).getByLabelText(/role/i), '65f000000000000000000002');
     await user.click(within(dialog).getByRole('button', { name: /create user/i }));
 
@@ -153,7 +153,7 @@ describe('UsersPage and Roles & Permissions matrix', () => {
   it('fetches single user detail and handles global logout and 401 cache clear via auth/users services', async () => {
     const { fetchUser } = await import('@/features/users/services/users.service');
     const detail = await fetchUser('65d000000000000000000002');
-    expect(detail.email).toBe('priya.nair@rednexpharma.com');
+    expect(detail.email).toBe('priya.nair@sanolet.com');
   });
 
   it('renders role filter and pagination controls cleanly when page size is exceeded', async () => {

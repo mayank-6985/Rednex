@@ -3,7 +3,7 @@ import {
   type PlantFilter,
   PlantFilterSchema,
   type RecentOrderDto,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table';
 import {
   AlertCircle,

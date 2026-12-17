@@ -9,13 +9,12 @@ import {
   type UserListQuery,
   hasAllPermissions,
   SYSTEM_ROLE_KEYS,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import mongoose, { type FilterQuery } from 'mongoose';
 import { withTransaction } from '@/db/transaction';
 import { generateTemporaryPassword, hashPassword } from '@/lib/crypto';
 import { AppError, isDuplicateKeyError, isVersionError } from '@/lib/errors';
 import { buildPaginationMeta, escapeRegex } from '@/lib/queryHelpers';
-import { auditLogRepository } from '@/repositories/audit.repository';
 import { type RoleDoc, roleRepository } from '@/repositories/role.repository';
 import { sessionRepository } from '@/repositories/session.repository';
 import { toUserDto, type UserDoc, userRepository } from '@/repositories/user.repository';
@@ -107,21 +106,6 @@ export const userService = {
           session,
         );
 
-        await auditLogRepository.append(
-          {
-            actorId: new mongoose.Types.ObjectId(actor.id),
-            actorName: actor.name,
-            actorEmail: actor.email,
-            targetResource: 'user',
-            targetId: doc._id.toHexString(),
-            action: 'create',
-            summary: `Created user ${doc.name}`,
-            before: null,
-            after: { name: doc.name, email: doc.email, roleId: doc.roleId.toHexString() },
-          },
-          session,
-        );
-
         return doc;
       });
 
@@ -198,35 +182,10 @@ export const userService = {
           }
         }
 
-        const before = {
-          name: doc.name,
-          roleId: doc.roleId.toHexString(),
-          plantScope: doc.plantScope,
-        };
-
         if (input.name !== undefined) doc.name = input.name;
         if (input.roleId !== undefined && nextRole) doc.roleId = nextRole._id;
         if (input.plantScope !== undefined) doc.plantScope = input.plantScope;
         await doc.save({ session });
-
-        await auditLogRepository.append(
-          {
-            actorId: new mongoose.Types.ObjectId(actor.id),
-            actorName: actor.name,
-            actorEmail: actor.email,
-            targetResource: 'user',
-            targetId: doc._id.toHexString(),
-            action: 'update',
-            summary: `Updated user ${doc.name}`,
-            before,
-            after: {
-              name: doc.name,
-              roleId: doc.roleId.toHexString(),
-              plantScope: doc.plantScope,
-            },
-          },
-          session,
-        );
 
         return toUserDto(doc.toObject<UserDoc>(), nextRole);
       });
@@ -286,26 +245,11 @@ export const userService = {
         await sessionRepository.deleteAllForUser(target._id, session);
       }
 
-      await auditLogRepository.append(
-        {
-          actorId: new mongoose.Types.ObjectId(actor.id),
-          actorName: actor.name,
-          actorEmail: actor.email,
-          targetResource: 'user',
-          targetId: target._id.toHexString(),
-          action: 'status_change',
-          summary: `${input.status === 'active' ? 'Reactivated' : 'Deactivated'} ${target.name}`,
-          before: { status: target.status },
-          after: { status: input.status },
-        },
-        session,
-      );
-
       return toUserDto(updated!, role);
     });
   },
 
-  async resetPassword(actor: AuthUserDto, userId: string): Promise<ResetPasswordResponseDto> {
+  async resetPassword(_actor: AuthUserDto, userId: string): Promise<ResetPasswordResponseDto> {
     const temporaryPassword = generateTemporaryPassword();
     const passwordHash = await hashPassword(temporaryPassword);
 
@@ -316,20 +260,6 @@ export const userService = {
       }
       await userRepository.updatePassword(target._id, passwordHash, true, session);
       await sessionRepository.deleteAllForUser(target._id, session);
-      await auditLogRepository.append(
-        {
-          actorId: new mongoose.Types.ObjectId(actor.id),
-          actorName: actor.name,
-          actorEmail: actor.email,
-          targetResource: 'user',
-          targetId: target._id.toHexString(),
-          action: 'password_reset',
-          summary: `Reset password for ${target.name}`,
-          before: null,
-          after: { mustChangePassword: true },
-        },
-        session,
-      );
     });
 
     return { userId, temporaryPassword, mustChangePassword: true };

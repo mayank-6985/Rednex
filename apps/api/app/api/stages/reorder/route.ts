@@ -1,4 +1,4 @@
-import { PERMISSIONS, ReorderStagesInputSchema } from '@rednex/contracts';
+import { PERMISSIONS, ReorderStagesInputSchema } from '@sanolet/contracts';
 import { parseJsonBody } from '@/lib/validation';
 import { jsonOk } from '@/middleware/security';
 import { createPreflightHandler, withAuth } from '@/middleware/withAuth';

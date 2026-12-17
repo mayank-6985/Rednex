@@ -15,7 +15,7 @@ describe('AppRouter guards', () => {
     renderWithProviders(<AppRouter />, { route: '/' });
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /rednex pharma/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /sanolet/i })).toBeInTheDocument();
     });
     expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument();
   });

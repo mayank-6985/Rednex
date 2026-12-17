@@ -1,4 +1,4 @@
-import { AddOrderCommentInputSchema } from '@rednex/contracts';
+import { AddOrderCommentInputSchema } from '@sanolet/contracts';
 import { parseJsonBody, parseObjectIdParam } from '@/lib/validation';
 import { jsonOk } from '@/middleware/security';
 import { createPreflightHandler, withAuth } from '@/middleware/withAuth';

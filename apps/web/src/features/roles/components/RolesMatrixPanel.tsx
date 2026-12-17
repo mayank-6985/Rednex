@@ -5,7 +5,7 @@ import {
   type PermissionCatalogGroupDto,
   PERMISSIONS,
   type RoleDto,
-} from '@rednex/contracts';
+} from '@sanolet/contracts';
 import type { z } from 'zod';
 import { AlertCircle, Lock, Plus, Shield } from 'lucide-react';
 import { memo, useCallback, useMemo, useState } from 'react';
@@ -39,7 +39,7 @@ const CreateRolePermissionsField = memo(function CreateRolePermissionsField({
   const permSet = useMemo(() => new Set(watchedPerms), [watchedPerms]);
 
   return (
-    <div className="rdx-scroll max-h-56 space-y-3 overflow-y-auto rounded-xl border border-border-subtle p-3">
+    <div className="snl-scroll max-h-56 space-y-3 overflow-y-auto rounded-xl border border-border-subtle p-3">
       {catalog.map((group) => (
         <div key={group.groupKey} className="space-y-1.5">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
@@ -203,7 +203,7 @@ export function RolesMatrixPanel() {
         <div
           role={feedback.type === 'error' ? 'alert' : 'status'}
           className={cn(
-            'animate-[rdx-enter_200ms_ease-out] flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
+            'animate-[snl-enter_200ms_ease-out] flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
             feedback.type === 'error'
               ? 'border-danger-border bg-danger-soft text-danger'
               : 'border-primary-border bg-primary-soft text-primary',
@@ -326,7 +326,7 @@ export function RolesMatrixPanel() {
               <label htmlFor="role-name" className="block text-xs font-semibold text-ink">
                 Role name
               </label>
-              <Input id="role-name" {...form.register('name')} placeholder="e.g. Quality Auditor" />
+              <Input id="role-name" {...form.register('name')} placeholder="e.g. Plant Reviewer" />
               {form.formState.errors.name && (
                 <p className="text-xs text-danger">{form.formState.errors.name.message}</p>
               )}
