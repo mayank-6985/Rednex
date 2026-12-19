@@ -64,5 +64,21 @@ describe('MSW contract verification against @sanolet/contracts', () => {
       schema: SalesOrderDetailDtoSchema,
     });
     expect(orderDetail.data.orderNo).toBe('SNL-BD-2026-12-0001');
+    expect(orderDetail.data.processFlow.length).toBeGreaterThan(0);
+
+    const updatedFlow = await apiRequest('/api/orders/65c000000000000000000001/process-flow', {
+      method: 'PATCH',
+      body: {
+        processFlow: orderDetail.data.processFlow.map((step) => ({
+          stageKey: step.stageKey,
+          isParallel: step.isParallel,
+          parallelGroupId: step.parallelGroupId,
+          targetDays: step.targetDays,
+        })),
+        version: orderDetail.data.version,
+      },
+      schema: SalesOrderDetailDtoSchema,
+    });
+    expect(updatedFlow.data.version).toBe(orderDetail.data.version + 1);
   });
 });

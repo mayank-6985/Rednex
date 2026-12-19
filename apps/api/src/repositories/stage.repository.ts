@@ -27,7 +27,7 @@ export interface StageDefinitionDoc {
   __v: number;
 }
 
-const ProcessFieldSubSchema = new Schema<ProcessFieldDefinition>(
+export const ProcessFieldSubSchema = new Schema<ProcessFieldDefinition>(
   {
     key: { type: String, required: true, trim: true, lowercase: true },
     label: { type: String, required: true, trim: true },

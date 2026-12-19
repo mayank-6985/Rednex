@@ -1,6 +1,6 @@
 import {
+  type OrderProcessStepDto,
   type SalesOrderDetailDto,
-  type StageDefinitionDto,
   type StageStatusValue,
   validateDynamicStageData,
 } from '@sanolet/contracts';
@@ -24,7 +24,7 @@ function statusBadge(status: StageStatusValue) {
 
 interface StageCardItemProps {
   order: SalesOrderDetailDto;
-  stage: StageDefinitionDto;
+  stage: OrderProcessStepDto;
   defaultOpen: boolean;
   canEdit: boolean;
   onSaved: (message: string) => void;
@@ -34,9 +34,12 @@ function StageCardItem({ order, stage, defaultOpen, canEdit, onSaved }: StageCar
   const [open, setOpen] = useState(defaultOpen);
   const [errorText, setErrorText] = useState<string | null>(null);
   const mutation = useUpdateOrderStage(order.id);
-  const disabled = !canEdit || !stage.isActive || order.status !== 'ACTIVE' || mutation.isPending;
+  const disabled = !canEdit || order.status !== 'ACTIVE' || mutation.isPending;
 
-  const initialData = useMemo(() => order.stageData[stage.key] ?? {}, [order.stageData, stage.key]);
+  const initialData = useMemo(
+    () => order.stageData[stage.stageKey] ?? {},
+    [order.stageData, stage.stageKey],
+  );
   const [formState, setFormState] = useState<Record<string, unknown>>(initialData);
 
   useEffect(() => {
@@ -47,7 +50,7 @@ function StageCardItem({ order, stage, defaultOpen, canEdit, onSaved }: StageCar
     setFormState((prev) => ({ ...prev, [fieldKey]: value }));
   }, []);
 
-  const stageStatus: StageStatusValue = order.stageStatuses[stage.key] ?? 'upcoming';
+  const stageStatus: StageStatusValue = order.stageStatuses[stage.stageKey] ?? 'upcoming';
   const badge = statusBadge(stageStatus);
 
   const submitStage = (mode: 'draft' | 'complete') => {
@@ -64,7 +67,7 @@ function StageCardItem({ order, stage, defaultOpen, canEdit, onSaved }: StageCar
     }
 
     mutation.mutate(
-      { stageKey: stage.key, payload: { mode, data: check.data } },
+      { stageKey: stage.stageKey, payload: { mode, data: check.data } },
       {
         onSuccess: () => {
           onSaved(
@@ -81,7 +84,7 @@ function StageCardItem({ order, stage, defaultOpen, canEdit, onSaved }: StageCar
   };
 
   return (
-    <Card className="overflow-hidden" data-testid={`stage-card-${stage.key}`}>
+    <Card className="overflow-hidden" data-testid={`stage-card-${stage.stageKey}`}>
       <button
         type="button"
         aria-expanded={open}
@@ -99,6 +102,11 @@ function StageCardItem({ order, stage, defaultOpen, canEdit, onSaved }: StageCar
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-bold text-ink">{stage.label}</h3>
+              {stage.isParallel && (
+                <Badge className="border-primary-border bg-primary-soft text-primary">
+                  Parallel Step #{stage.sequence}
+                </Badge>
+              )}
               {stage.isTerminal && (
                 <Badge className="border-success-border bg-success-soft text-success">
                   Final Stage
@@ -116,7 +124,7 @@ function StageCardItem({ order, stage, defaultOpen, canEdit, onSaved }: StageCar
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {(!canEdit || !stage.isActive) && (
+          {!canEdit && (
             <span className="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-ink-subtle">
               <Lock className="h-3 w-3" aria-hidden="true" />
               Read-only
@@ -143,14 +151,14 @@ function StageCardItem({ order, stage, defaultOpen, canEdit, onSaved }: StageCar
           )}
 
           <DynamicProcessFields
-            idPrefix={`order-${stage.key}`}
+            idPrefix={`order-${stage.stageKey}`}
             fields={stage.fields ?? []}
             values={formState}
             disabled={disabled}
             onChange={setField}
           />
 
-          {canEdit && stage.isActive && order.status === 'ACTIVE' && (
+          {canEdit && order.status === 'ACTIVE' && (
             <div className="flex flex-wrap items-center gap-2.5 pt-2">
               <Button type="button" disabled={disabled} onClick={() => submitStage('complete')}>
                 {stage.isTerminal ? `Complete Order (${stage.label})` : `Save ${stage.label}`}
@@ -173,37 +181,31 @@ function StageCardItem({ order, stage, defaultOpen, canEdit, onSaved }: StageCar
 
 export function StageProcessCards({
   order,
-  stages,
   onFeedback,
 }: {
   order: SalesOrderDetailDto;
-  stages: StageDefinitionDto[];
   onFeedback: (message: string) => void;
 }) {
   const visibleStages = useMemo(() => {
     const accessibleSet = new Set(order.accessibleStageKeys);
-    return [...stages]
-      .filter(
-        (stage) =>
-          accessibleSet.has(stage.key) &&
-          (stage.isActive ||
-            Boolean(order.stageData[stage.key] && Object.keys(order.stageData[stage.key]!).length)),
-      )
+    return [...order.processFlow]
+      .filter((stage) => accessibleSet.has(stage.stageKey))
       .sort((a, b) => a.displayOrder - b.displayOrder);
-  }, [stages, order.accessibleStageKeys, order.stageData]);
+  }, [order.processFlow, order.accessibleStageKeys]);
 
-  const activeCount = useMemo(() => stages.filter((s) => s.isActive).length, [stages]);
+  const totalProcessCount = order.processFlow.length;
+  const activeStageSet = useMemo(() => new Set(order.activeStageKeys), [order.activeStageKeys]);
   const editableSet = useMemo(() => new Set(order.editableStageKeys), [order.editableStageKeys]);
 
   if (visibleStages.length === 0) {
     return (
       <Card className="p-6 text-center">
         <p className="text-sm font-semibold text-ink">
-          {activeCount === 0 ? 'No processes configured yet' : 'No process stages assigned'}
+          {totalProcessCount === 0 ? 'No processes configured yet' : 'No process stages assigned'}
         </p>
         <p className="mt-1 text-xs text-ink-subtle">
-          {activeCount === 0
-            ? 'Create processes in Process Builder to define custom forms for sales orders.'
+          {totalProcessCount === 0
+            ? 'Use Edit Process Flow or Process Builder to assign processes for this order.'
             : 'Your role does not have access to view or edit processes on this order.'}
         </p>
       </Card>
@@ -212,7 +214,7 @@ export function StageProcessCards({
 
   return (
     <div className="space-y-3">
-      {visibleStages.length < activeCount && (
+      {visibleStages.length < totalProcessCount && (
         <div className="rounded-xl border border-border-subtle bg-surface-subtle/70 px-4 py-2.5 text-xs text-ink-muted">
           Showing only the process(es) assigned to your role. Other departments&apos; processes are
           restricted.
@@ -220,15 +222,16 @@ export function StageProcessCards({
       )}
       {visibleStages.map((stage) => (
         <StageCardItem
-          key={stage.id}
+          key={stage.stageKey}
           order={order}
           stage={stage}
           defaultOpen={
             visibleStages.length === 1 ||
-            order.stageStatuses[stage.key] === 'in_progress' ||
-            stage.key === order.stageKey
+            order.stageStatuses[stage.stageKey] === 'in_progress' ||
+            activeStageSet.has(stage.stageKey) ||
+            stage.stageKey === order.stageKey
           }
-          canEdit={editableSet.has(stage.key)}
+          canEdit={editableSet.has(stage.stageKey)}
           onSaved={onFeedback}
         />
       ))}

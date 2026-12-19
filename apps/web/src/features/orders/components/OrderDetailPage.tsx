@@ -1,11 +1,13 @@
 import {
+  type OrderProcessStepDto,
   PERMISSIONS,
   SHELF_LIFE_MONTHS_OPTIONS,
   type ShelfLifeMonths,
+  groupOrderProcessFlowByStep,
   humanizeLabel,
 } from '@sanolet/contracts';
-import { ArrowLeft, Download, Pencil, Send, ShieldAlert } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Download, GitBranch, Pencil, Send, ShieldAlert, Workflow } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useAuth, usePermission } from '@/features/auth/hooks/useAuth';
 import { useStages } from '@/features/workflow/hooks/useStages';
@@ -25,8 +27,15 @@ import {
   formatDateTime,
   mapErrorMessage,
 } from '@/shared/lib/utils';
-import { useAddOrderComment, useCancelOrder, useOrder, useUpdateOrder } from '../hooks/useOrders';
+import {
+  useAddOrderComment,
+  useCancelOrder,
+  useOrder,
+  useUpdateOrder,
+  useUpdateOrderProcessFlow,
+} from '../hooks/useOrders';
 import { BrandSnapshotGrid } from './BrandSnapshotGrid';
+import { OrderProcessFlowBuilder } from './OrderProcessFlowBuilder';
 import { StageProcessCards } from './StageProcessCards';
 
 function formatCurrencyInr(amount: number | null | undefined): string {
@@ -44,6 +53,7 @@ const HISTORY_LABEL_MAP: Record<string, string> = {
   order_updated: 'Order updated',
   order_cancelled: 'Order cancelled',
   order_sla_updated: 'Completion days updated',
+  process_flow_updated: 'Process flow updated',
   stage_draft_saved: 'Stage draft saved',
   stage_completed: 'Stage completed',
   comment_added: 'Comment added',
@@ -58,6 +68,7 @@ export function OrderDetailPage() {
 
   const orderQuery = useOrder(id, !authLoading && Boolean(user));
   const updateOrderMutation = useUpdateOrder(id ?? '');
+  const updateFlowMutation = useUpdateOrderProcessFlow(id ?? '');
   const cancelMutation = useCancelOrder(id ?? '');
   const commentMutation = useAddOrderComment(id ?? '');
 
@@ -80,8 +91,18 @@ export function OrderDetailPage() {
     remarks: '',
   });
   const [editError, setEditError] = useState<string | null>(null);
+  const [flowOpen, setFlowOpen] = useState(false);
+  const [flowDraft, setFlowDraft] = useState<OrderProcessStepDto[]>([]);
+  const [flowError, setFlowError] = useState<string | null>(null);
 
   const order = orderQuery.data;
+
+  useEffect(() => {
+    if (flowOpen && order) {
+      setFlowDraft(order.processFlow);
+      setFlowError(null);
+    }
+  }, [flowOpen, order]);
 
   useEffect(() => {
     if (editOpen && order) {
@@ -99,9 +120,48 @@ export function OrderDetailPage() {
     }
   }, [editOpen, order]);
 
-  const activeOrderedStages = useMemo(
-    () => [...stages].filter((s) => s.isActive).sort((a, b) => a.displayOrder - b.displayOrder),
-    [stages],
+  const flowGroups = useMemo(
+    () => (order ? groupOrderProcessFlowByStep(order.processFlow) : []),
+    [order],
+  );
+  const activeStageSet = useMemo(
+    () => new Set(order?.activeStageKeys ?? []),
+    [order?.activeStageKeys],
+  );
+  const lockedDataKeys = useMemo(() => {
+    const keys = new Set<string>();
+    if (!order) return keys;
+    for (const [stageKey, data] of Object.entries(order.stageData)) {
+      if (Object.keys(data).length > 0) keys.add(stageKey);
+    }
+    return keys;
+  }, [order]);
+
+  const handleSaveFlow = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!order || flowDraft.length === 0) return;
+      setFlowError(null);
+      updateFlowMutation.mutate(
+        {
+          processFlow: flowDraft.map((step) => ({
+            stageKey: step.stageKey,
+            isParallel: step.isParallel,
+            parallelGroupId: step.parallelGroupId,
+            targetDays: step.isTerminal ? null : step.targetDays,
+          })),
+          version: order.version,
+        },
+        {
+          onSuccess: () => {
+            setFlowOpen(false);
+            setFeedback({ type: 'success', text: 'Order process flow updated.' });
+          },
+          onError: (err) => setFlowError(mapErrorMessage(err)),
+        },
+      );
+    },
+    [flowDraft, order, updateFlowMutation],
   );
 
   const handleSendComment = useCallback(
@@ -285,40 +345,102 @@ export function OrderDetailPage() {
         </div>
       )}
 
-      <Card className="p-4">
-        <ol aria-label="Order workflow progress" className="flex flex-wrap items-center gap-2">
-          {activeOrderedStages.map((stage, idx) => {
-            const stageState = order.stageStatuses[stage.key];
-            const isCurrent = order.status === 'ACTIVE' && order.stageKey === stage.key;
-            const isDone =
-              order.status === 'DISPATCHED' ||
-              stageState === 'completed' ||
-              (order.status === 'ACTIVE' &&
-                activeOrderedStages.findIndex((s) => s.key === order.stageKey) > idx);
-            return (
-              <li key={stage.id} className="flex items-center gap-2">
-                <span
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold',
-                    isCurrent
-                      ? 'border-primary bg-primary text-white'
-                      : isDone
-                        ? 'border-success-border bg-success-soft text-success'
-                        : 'border-border-subtle bg-surface-subtle text-ink-muted',
-                  )}
-                >
-                  <span className="font-mono text-[11px]">{stage.sequence}</span>
-                  <span>{stage.label}</span>
-                </span>
-                {idx < activeOrderedStages.length - 1 && (
+      <Card className="space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-ink">Order Process Flow</h2>
+          {canUpdateOrder && order.status === 'ACTIVE' && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setFlowOpen(true)}
+              className="min-h-[44px]"
+            >
+              <Workflow className="h-3.5 w-3.5" aria-hidden="true" />
+              Edit Process Flow
+            </Button>
+          )}
+        </div>
+
+        {flowGroups.length === 0 ? (
+          <p className="text-xs text-ink-subtle">
+            Unassigned — no process stages are assigned to this order yet.
+          </p>
+        ) : (
+          <ol aria-label="Order workflow progress" className="flex flex-wrap items-center gap-2">
+            {flowGroups.map((group, groupIdx) => (
+              <li key={`step-${group.stepNumber}`} className="flex items-center gap-2">
+                {group.isParallel ? (
+                  <div className="inline-flex flex-wrap items-center gap-1.5 rounded-full border border-primary-border/70 bg-primary-soft/35 px-2.5 py-1">
+                    <GitBranch className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                    <span className="font-mono text-[11px] font-bold text-primary">
+                      #{group.stepNumber}
+                    </span>
+                    {group.stages.map((stage, sIdx) => {
+                      const stageState = order.stageStatuses[stage.stageKey];
+                      const isDone = order.status === 'DISPATCHED' || stageState === 'completed';
+                      const isCurrent =
+                        order.status === 'ACTIVE' &&
+                        !isDone &&
+                        (activeStageSet.has(stage.stageKey) || order.stageKey === stage.stageKey);
+                      return (
+                        <Fragment key={stage.stageKey}>
+                          {sIdx > 0 && (
+                            <span className="text-xs font-semibold text-primary" aria-hidden="true">
+                              +
+                            </span>
+                          )}
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold',
+                              isCurrent
+                                ? 'border-primary bg-primary text-white'
+                                : isDone
+                                  ? 'border-success-border bg-success-soft text-success'
+                                  : 'border-border-subtle bg-surface text-ink-muted',
+                            )}
+                          >
+                            {stage.label}
+                          </span>
+                        </Fragment>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  group.stages.map((stage) => {
+                    const stageState = order.stageStatuses[stage.stageKey];
+                    const isDone = order.status === 'DISPATCHED' || stageState === 'completed';
+                    const isCurrent =
+                      order.status === 'ACTIVE' &&
+                      !isDone &&
+                      (activeStageSet.has(stage.stageKey) || order.stageKey === stage.stageKey);
+                    return (
+                      <span
+                        key={stage.stageKey}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold',
+                          isCurrent
+                            ? 'border-primary bg-primary text-white'
+                            : isDone
+                              ? 'border-success-border bg-success-soft text-success'
+                              : 'border-border-subtle bg-surface-subtle text-ink-muted',
+                        )}
+                      >
+                        <span className="font-mono text-[11px]">{group.stepNumber}</span>
+                        <span>{stage.label}</span>
+                      </span>
+                    );
+                  })
+                )}
+                {groupIdx < flowGroups.length - 1 && (
                   <span className="text-ink-subtle" aria-hidden="true">
-                    →
+                    &rarr;
                   </span>
                 )}
               </li>
-            );
-          })}
-        </ol>
+            ))}
+          </ol>
+        )}
       </Card>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
@@ -462,7 +584,6 @@ export function OrderDetailPage() {
 
           <StageProcessCards
             order={order}
-            stages={stages}
             onFeedback={(msg) => setFeedback({ type: 'success', text: msg })}
           />
 
@@ -714,6 +835,54 @@ export function OrderDetailPage() {
               </Button>
               <Button type="submit" disabled={updateOrderMutation.isPending}>
                 Save Changes
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={flowOpen} onOpenChange={setFlowOpen}>
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+          <DialogTitle>Edit Order Process Flow</DialogTitle>
+          <DialogDescription>
+            Adjust upcoming processes, sequence ordering, parallel pairing, or target SLA days for{' '}
+            {order.orderNo}.
+          </DialogDescription>
+          <form onSubmit={handleSaveFlow} className="mt-4 space-y-4">
+            {flowError && (
+              <p
+                role="alert"
+                className="rounded-xl border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs font-medium text-danger"
+              >
+                {flowError}
+              </p>
+            )}
+            <OrderProcessFlowBuilder
+              value={flowDraft}
+              catalogStages={stages}
+              onChange={setFlowDraft}
+              stageStatuses={order.stageStatuses}
+              lockedDataKeys={lockedDataKeys}
+              disabled={updateFlowMutation.isPending}
+              title="Processes for This Order"
+              description="Completed steps and steps with saved form data stay locked in place."
+            />
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setFlowOpen(false)}
+                disabled={updateFlowMutation.isPending}
+                className="min-h-[44px]"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={updateFlowMutation.isPending || flowDraft.length === 0}
+                className="min-h-[44px]"
+              >
+                {updateFlowMutation.isPending ? 'Saving...' : 'Save Process Flow'}
               </Button>
             </div>
           </form>

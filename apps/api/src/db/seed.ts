@@ -1,17 +1,40 @@
-import { type Types } from 'mongoose';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  type OrderBrandSnapshot,
+  type OrderProcessStepDto,
+  buildDefaultOrderProcessFlow,
+  calculateRequiredFoils,
+  isBoxStripProductType,
+  normalizeOrderProcessSteps,
+} from '@sanolet/contracts';
+import mongoose, { type Types } from 'mongoose';
 import { connectToDatabase, disconnectDatabase } from './connection';
 import { hashPassword } from '../lib/crypto';
-import { OrderModel } from '../repositories/order.repository';
+import { invalidatePermissionCache } from '../lib/permissionCache';
+import { OrderModel, toOrderProcessStepDocs } from '../repositories/order.repository';
 import {
+  type ManufacturerMasterDoc,
   ManufacturerMasterModel,
+  type PackingMasterDoc,
   PackingMasterModel,
+  type ProductDoc,
   ProductModel,
+  type TabletShapeMasterDoc,
   TabletShapeMasterModel,
+  toProductBrandDto,
 } from '../repositories/product.repository';
 import { RoleModel } from '../repositories/role.repository';
-import { StageDefinitionModel } from '../repositories/stage.repository';
+import {
+  type StageDefinitionDoc,
+  StageDefinitionModel,
+  toStageDto,
+} from '../repositories/stage.repository';
 import { UserModel } from '../repositories/user.repository';
 import {
+  DEMO_ROLE_PERMISSIONS,
+  DEMO_STAGES,
   SEED_MANUFACTURERS,
   SEED_ORDERS,
   SEED_PACKINGS,
@@ -19,9 +42,57 @@ import {
   SEED_STAGES,
   SEED_TABLET_SHAPES,
   SEED_USERS,
+  getDemoOrderBlueprints,
 } from './seedData';
 
-export async function runSeed(): Promise<void> {
+export interface SeedRunOptions {
+  /**
+   * When true, also seeds sample editable processes, matching role permissions,
+   * and sample sales orders across all SLA states. Defaults to `false` for blank
+   * client onboarding and unit/E2E baselines, and `true` when `seed.ts` runs from CLI.
+   */
+  includeDemo?: boolean;
+}
+
+function buildBrandSnapshotFromProduct(
+  product: ProductDoc,
+  masters: {
+    packing: PackingMasterDoc | null;
+    tabletShape: TabletShapeMasterDoc | null;
+    manufacturer: ManufacturerMasterDoc;
+  },
+): OrderBrandSnapshot {
+  const dto = toProductBrandDto(product, masters);
+  return {
+    productId: dto.id,
+    plant: dto.plant,
+    productType: dto.productType,
+    brandName: dto.brandName,
+    genericName: dto.genericName,
+    packageStyle: dto.packageStyle,
+    packingMaster: dto.packingMaster,
+    tabletShapeMaster: dto.tabletShapeMaster,
+    capsuleSize: dto.capsuleSize,
+    capsuleColor: dto.capsuleColor,
+    capsuleRemark: dto.capsuleRemark,
+    bottleSpec: dto.bottleSpec,
+    drySyrupCapSpec: dto.drySyrupCapSpec,
+    sealingCapSpec: dto.sealingCapSpec,
+    measuringCapSpec: dto.measuringCapSpec,
+    lotionCapSpec: dto.lotionCapSpec,
+    labelSpec: dto.labelSpec,
+    externalSpec: dto.externalSpec,
+    manufacturer: dto.manufacturer,
+    hasLicenceNo: dto.hasLicenceNo,
+    hasNeutralCode: dto.hasNeutralCode,
+    market: dto.market,
+    mrp: dto.mrp,
+    shelfLifeMonths: dto.shelfLifeMonths,
+    packagingOptions: dto.packagingOptions,
+  };
+}
+
+export async function runSeed(options: SeedRunOptions = {}): Promise<void> {
   const roleIdByKey = new Map<string, string>();
   for (const role of SEED_ROLES) {
     const doc = await RoleModel.findOneAndUpdate(
@@ -40,13 +111,14 @@ export async function runSeed(): Promise<void> {
     );
   }
 
+  const usersByEmail = new Map<string, { id: Types.ObjectId; name: string; email: string }>();
   for (const user of SEED_USERS) {
-    const existing = await UserModel.findOne({ email: user.email });
-    if (!existing) {
+    let userDoc = await UserModel.findOne({ email: user.email });
+    if (!userDoc) {
       const roleId = roleIdByKey.get(user.roleKey);
       if (!roleId) continue;
       const passwordHash = await hashPassword(user.password);
-      await UserModel.create({
+      userDoc = await UserModel.create({
         name: user.name,
         email: user.email,
         passwordHash,
@@ -56,6 +128,11 @@ export async function runSeed(): Promise<void> {
         mustChangePassword: user.mustChangePassword,
       });
     }
+    usersByEmail.set(userDoc.email, {
+      id: userDoc._id,
+      name: userDoc.name,
+      email: userDoc.email,
+    });
   }
 
   for (const order of SEED_ORDERS) {
@@ -67,33 +144,39 @@ export async function runSeed(): Promise<void> {
   }
 
   const packingIds = new Map<string, Types.ObjectId>();
+  const packingsById = new Map<string, PackingMasterDoc>();
   for (const pk of SEED_PACKINGS) {
     const doc = await PackingMasterModel.findOneAndUpdate(
       { idNo: pk.idNo },
       { $setOnInsert: pk },
       { upsert: true, new: true },
-    );
+    ).lean<PackingMasterDoc>();
     packingIds.set(pk.idNo, doc._id);
+    packingsById.set(doc._id.toHexString(), doc);
   }
 
   const shapeIds = new Map<string, Types.ObjectId>();
+  const shapesById = new Map<string, TabletShapeMasterDoc>();
   for (const sh of SEED_TABLET_SHAPES) {
     const doc = await TabletShapeMasterModel.findOneAndUpdate(
       { idNo: sh.idNo },
       { $setOnInsert: sh },
       { upsert: true, new: true },
-    );
+    ).lean<TabletShapeMasterDoc>();
     shapeIds.set(sh.idNo, doc._id);
+    shapesById.set(doc._id.toHexString(), doc);
   }
 
   const mfgIds = new Map<string, Types.ObjectId>();
+  const mfgsById = new Map<string, ManufacturerMasterDoc>();
   for (const mfg of SEED_MANUFACTURERS) {
     const doc = await ManufacturerMasterModel.findOneAndUpdate(
       { name: mfg.name },
       { $setOnInsert: mfg },
       { upsert: true, new: true },
-    );
+    ).lean<ManufacturerMasterDoc>();
     mfgIds.set(mfg.licenceNo, doc._id);
+    mfgsById.set(doc._id.toHexString(), doc);
   }
 
   const seedProducts = [
@@ -322,16 +405,252 @@ export async function runSeed(): Promise<void> {
     },
   ];
 
+  const productsByLookup = new Map<string, ProductDoc>();
   for (const product of seedProducts) {
-    await ProductModel.findOneAndUpdate(
+    const doc = await ProductModel.findOneAndUpdate(
       {
         plant: product.plant,
         genericName: product.genericName,
         packageStyle: product.packageStyle,
       },
       { $setOnInsert: product },
+      { upsert: true, new: true },
+    ).lean<ProductDoc>();
+    const lookupKey = `${doc.plant}::${doc.productType}::${doc.brandName ?? doc.genericName}`;
+    productsByLookup.set(lookupKey, doc);
+  }
+
+  if (options.includeDemo) {
+    await seedDemoData(usersByEmail, productsByLookup, {
+      packingsById,
+      shapesById,
+      mfgsById,
+    });
+  }
+}
+
+async function seedDemoData(
+  usersByEmail: Map<string, { id: Types.ObjectId; name: string; email: string }>,
+  productsByLookup: Map<string, ProductDoc>,
+  masters: {
+    packingsById: Map<string, PackingMasterDoc>;
+    shapesById: Map<string, TabletShapeMasterDoc>;
+    mfgsById: Map<string, ManufacturerMasterDoc>;
+  },
+): Promise<void> {
+  const existingStages = await StageDefinitionModel.find({}).lean();
+  const existingStageKeys = new Set(existingStages.map((s) => s.key));
+  const usedDisplayOrders = new Set(existingStages.map((s) => s.displayOrder));
+  let nextAvailableOrder =
+    existingStages.reduce((max, s) => Math.max(max, s.displayOrder, s.sequence), 0) + 1;
+
+  for (const stage of DEMO_STAGES) {
+    if (existingStageKeys.has(stage.key)) continue;
+    const assignedOrder = usedDisplayOrders.has(stage.displayOrder)
+      ? nextAvailableOrder++
+      : stage.displayOrder;
+    usedDisplayOrders.add(assignedOrder);
+    if (assignedOrder >= nextAvailableOrder) {
+      nextAvailableOrder = assignedOrder + 1;
+    }
+
+    await StageDefinitionModel.create({
+      ...stage,
+      sequence: assignedOrder,
+      displayOrder: assignedOrder,
+    });
+    existingStageKeys.add(stage.key);
+  }
+
+  for (const [roleKey, perms] of Object.entries(DEMO_ROLE_PERMISSIONS)) {
+    if (perms.length === 0) continue;
+    await RoleModel.updateOne(
+      { key: roleKey },
+      { $addToSet: { permissions: { $each: [...perms] } } },
+    );
+  }
+  invalidatePermissionCache();
+
+  const allStageDocs = await StageDefinitionModel.find({})
+    .sort({ displayOrder: 1 })
+    .lean<StageDefinitionDoc[]>();
+  const stageDtos = allStageDocs.map((doc) => toStageDto(doc));
+  const stageDtoByKey = new Map(stageDtos.map((dto) => [dto.key, dto]));
+  const defaultOrderFlow = buildDefaultOrderProcessFlow(stageDtos);
+
+  const adminUser = usersByEmail.get('admin@sanolet.com');
+  for (const blueprint of getDemoOrderBlueprints()) {
+    const product = productsByLookup.get(blueprint.brandLookup);
+    if (!product) continue;
+
+    const manufacturer = masters.mfgsById.get(product.manufacturerId.toHexString());
+    if (!manufacturer) continue;
+
+    const packing = product.packingMasterId
+      ? (masters.packingsById.get(product.packingMasterId.toHexString()) ?? null)
+      : null;
+    const tabletShape = product.tabletShapeMasterId
+      ? (masters.shapesById.get(product.tabletShapeMasterId.toHexString()) ?? null)
+      : null;
+
+    const brandSnapshot = buildBrandSnapshotFromProduct(product, {
+      packing,
+      tabletShape,
+      manufacturer,
+    });
+
+    const foils = isBoxStripProductType(blueprint.productType)
+      ? calculateRequiredFoils(blueprint.qtyNos, brandSnapshot.packingMaster)
+      : { printedFoilKg: null, baseFoilKg: null };
+
+    const amount =
+      blueprint.rate !== null ? Math.round(blueprint.rate * blueprint.qtyNos * 100) / 100 : null;
+
+    const displayBrand = brandSnapshot.brandName
+      ? `${brandSnapshot.brandName} (${brandSnapshot.genericName})`
+      : brandSnapshot.genericName;
+
+    const mappedCustomSteps: OrderProcessStepDto[] | null = blueprint.processFlowKeys
+      ? blueprint.processFlowKeys
+          .map((spec, idx): OrderProcessStepDto | null => {
+            const stageDto = stageDtoByKey.get(spec.stageKey);
+            if (!stageDto) return null;
+            return {
+              stageKey: stageDto.key,
+              label: stageDto.label,
+              description: stageDto.description,
+              sequence: idx + 1,
+              displayOrder: idx + 1,
+              isParallel: Boolean(spec.isParallel),
+              parallelGroupId: spec.isParallel ? (spec.parallelGroupId ?? null) : null,
+              isTerminal: stageDto.isTerminal,
+              isActive: stageDto.isActive,
+              colorToken: stageDto.colorToken,
+              targetDays: stageDto.isTerminal
+                ? null
+                : spec.targetDays !== undefined
+                  ? spec.targetDays
+                  : stageDto.targetDays,
+              fields: stageDto.fields,
+              startedAt: null,
+              completedAt: null,
+            };
+          })
+          .filter((item): item is OrderProcessStepDto => item !== null)
+      : null;
+
+    const baseFlow: OrderProcessStepDto[] = mappedCustomSteps
+      ? normalizeOrderProcessSteps(mappedCustomSteps)
+      : defaultOrderFlow.map((step) => ({ ...step }));
+
+    const orderDateIso = blueprint.orderDate.toISOString();
+    const stageStartedIso = blueprint.stageStartedAt.toISOString();
+    const resolvedFlow = baseFlow.map((step) => {
+      const status = blueprint.stageStatuses[step.stageKey];
+      if (status === 'completed') {
+        return { ...step, startedAt: orderDateIso, completedAt: stageStartedIso };
+      }
+      if (status === 'in_progress') {
+        return { ...step, startedAt: stageStartedIso, completedAt: null };
+      }
+      return { ...step, startedAt: null, completedAt: null };
+    });
+
+    const resolvedActiveKeys =
+      blueprint.activeStageKeys && blueprint.activeStageKeys.length > 0
+        ? blueprint.activeStageKeys
+        : blueprint.status === 'ACTIVE' &&
+            blueprint.stageKey !== 'unassigned' &&
+            blueprint.stageKey !== 'cancelled'
+          ? [blueprint.stageKey]
+          : [];
+
+    const docPayload = {
+      orderNo: blueprint.orderNo,
+      party: blueprint.party,
+      brand: displayBrand,
+      plant: blueprint.plant,
+      productType: blueprint.productType,
+      productId: product._id,
+      brandSnapshot,
+      qtyBox: blueprint.qtyBox,
+      qtyStrip: blueprint.qtyStrip,
+      qtyNos: blueprint.qtyNos,
+      printedFoilKg: foils.printedFoilKg,
+      baseFoilKg: foils.baseFoilKg,
+      shelfLifeMonths: blueprint.shelfLifeMonths,
+      mfgCode: blueprint.mfgCode,
+      mrp: brandSnapshot.mrp,
+      rate: blueprint.rate,
+      amount,
+      remarks: blueprint.remarks,
+      cancelReason: blueprint.cancelReason,
+      stageKey: blueprint.stageKey,
+      activeStageKeys: resolvedActiveKeys,
+      processFlow: toOrderProcessStepDocs(resolvedFlow),
+      status: blueprint.status,
+      qaStatus: blueprint.qaStatus,
+      orderDate: blueprint.orderDate,
+      stageStartedAt: blueprint.stageStartedAt,
+      stageCompletionDays: blueprint.stageCompletionDays,
+      stageStatuses: blueprint.stageStatuses,
+      stageData: blueprint.stageData,
+      history: blueprint.history.map((entry) => ({
+        _id: new mongoose.Types.ObjectId(),
+        ...entry,
+      })),
+      comments: blueprint.comments
+        .map((comment) => {
+          const author = usersByEmail.get(comment.authorEmail) ?? adminUser;
+          if (!author) return null;
+          return {
+            _id: new mongoose.Types.ObjectId(),
+            body: comment.body,
+            authorId: author.id,
+            authorName: author.name,
+            authorEmail: author.email,
+            createdAt: comment.createdAt,
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null),
+      version: 0,
+    };
+
+    await OrderModel.findOneAndUpdate(
+      { orderNo: blueprint.orderNo },
+      { $setOnInsert: docPayload },
       { upsert: true },
     );
+  }
+}
+
+function loadLocalEnvFile(): void {
+  const envPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.env');
+  if (!fs.existsSync(envPath)) return;
+
+  const content = fs.readFileSync(envPath, 'utf8').replace(/^\uFEFF/, '');
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIdx = line.indexOf('=');
+    if (eqIdx <= 0) continue;
+
+    const key = line
+      .slice(0, eqIdx)
+      .trim()
+      .replace(/^export\s+/, '');
+    let value = line.slice(eqIdx + 1).trim();
+    if (
+      value.length >= 2 &&
+      ((value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'")))
+    ) {
+      value = value.slice(1, -1);
+    }
+
+    if (process.env[key] === undefined) {
+      process.env[key] = value;
+    }
   }
 }
 
@@ -339,14 +658,50 @@ const isDirectRun =
   typeof process !== 'undefined' && process.argv[1]?.replace(/\\/g, '/').endsWith('src/db/seed.ts');
 
 if (isDirectRun) {
+  loadLocalEnvFile();
+  const includeDemo = !process.argv.includes('--clean');
   connectToDatabase()
-    .then(() => runSeed())
-    .then(() => {
-      console.log('Seed completed cleanly.');
+    .then(async (conn) => {
+      const dbName = conn.connection.name;
+      console.log(
+        `Seeding database "${dbName}" (${includeDemo ? 'with demo processes & sales orders' : 'clean baseline only'}; existing records preserved)...`,
+      );
+      await runSeed({ includeDemo });
+      const [roles, users, packings, shapes, manufacturers, products, stages, orders] =
+        await Promise.all([
+          RoleModel.countDocuments(),
+          UserModel.countDocuments(),
+          PackingMasterModel.countDocuments(),
+          TabletShapeMasterModel.countDocuments(),
+          ManufacturerMasterModel.countDocuments(),
+          ProductModel.countDocuments(),
+          StageDefinitionModel.countDocuments(),
+          OrderModel.countDocuments(),
+        ]);
+      console.log(
+        `Seed completed cleanly on "${dbName}": roles=${roles}, users=${users}, stages=${stages}, orders=${orders}, packings=${packings}, shapes=${shapes}, manufacturers=${manufacturers}, products=${products}.`,
+      );
       return disconnectDatabase();
     })
-    .catch((err) => {
-      console.error('Seed failed:', err);
+    .catch((err: unknown) => {
+      // Avoid Node 24 util.inspect crash on ZodError and never print raw env/secret values.
+      if (err && typeof err === 'object' && 'issues' in err && Array.isArray(err.issues)) {
+        const summary = err.issues
+          .map((issue: unknown) => {
+            if (issue && typeof issue === 'object' && 'path' in issue && 'message' in issue) {
+              const pathLabel = Array.isArray(issue.path) ? issue.path.join('.') : 'env';
+              const msg = typeof issue.message === 'string' ? issue.message : 'Invalid value';
+              return `${pathLabel || 'env'}: ${msg}`;
+            }
+            return 'Invalid configuration value';
+          })
+          .join('; ');
+        console.error(`Seed failed (invalid env config): ${summary}`);
+      } else if (err instanceof Error) {
+        console.error(`Seed failed: ${err.name}: ${err.message}`);
+      } else {
+        console.error('Seed failed with an unexpected error.');
+      }
       process.exit(1);
     });
 }

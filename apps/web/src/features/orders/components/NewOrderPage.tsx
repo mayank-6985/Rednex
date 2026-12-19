@@ -1,6 +1,7 @@
 import {
   CreateSalesOrderInputSchema,
   type OrderBrandSnapshot,
+  type OrderProcessStepDto,
   PERMISSIONS,
   PLANT_PRODUCT_TYPES,
   type Plant,
@@ -8,6 +9,7 @@ import {
   type ProductType,
   SHELF_LIFE_MONTHS_OPTIONS,
   type ShelfLifeMonths,
+  buildDefaultOrderProcessFlow,
   calculateRequiredFoils,
   isBoxStripProductType,
 } from '@sanolet/contracts';
@@ -16,11 +18,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth, usePermission } from '@/features/auth/hooks/useAuth';
 import { useProducts } from '@/features/products/hooks/useProducts';
+import { useStages } from '@/features/workflow/hooks/useStages';
 import { Button } from '@/shared/components/ui/Button';
 import { Card, Input, Select, Skeleton } from '@/shared/components/ui/primitives';
 import { mapErrorMessage } from '@/shared/lib/utils';
 import { useCreateOrder, useNextOrderNumber } from '../hooks/useOrders';
 import { BrandSnapshotGrid } from './BrandSnapshotGrid';
+import { OrderProcessFlowBuilder } from './OrderProcessFlowBuilder';
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -85,6 +89,21 @@ export function NewOrderPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+
+  const { stages: catalogStages, isSuccess: stagesSuccess } = useStages(!authLoading && canCreate);
+  const [processFlow, setProcessFlow] = useState<OrderProcessStepDto[]>([]);
+  const [flowInitialized, setFlowInitialized] = useState(false);
+
+  useEffect(() => {
+    if (!flowInitialized && stagesSuccess) {
+      setProcessFlow(buildDefaultOrderProcessFlow(catalogStages));
+      setFlowInitialized(true);
+    }
+  }, [catalogStages, flowInitialized, stagesSuccess]);
+
+  const handleResetFlow = useCallback(() => {
+    setProcessFlow(buildDefaultOrderProcessFlow(catalogStages));
+  }, [catalogStages]);
 
   const allowedProductTypes = useMemo(() => (plant ? PLANT_PRODUCT_TYPES[plant] : []), [plant]);
 
@@ -188,6 +207,14 @@ export function NewOrderPage() {
         shelfLifeMonths,
         rate: canViewRates && rate.trim() !== '' ? Number(rate) : undefined,
         remarks: remarks.trim() || undefined,
+        processFlow: flowInitialized
+          ? processFlow.map((step) => ({
+              stageKey: step.stageKey,
+              isParallel: step.isParallel,
+              parallelGroupId: step.parallelGroupId,
+              targetDays: step.isTerminal ? null : step.targetDays,
+            }))
+          : undefined,
       };
 
       const parsed = CreateSalesOrderInputSchema.safeParse(rawPayload);
@@ -225,6 +252,8 @@ export function NewOrderPage() {
       canViewRates,
       rate,
       remarks,
+      flowInitialized,
+      processFlow,
       createMutation,
       navigate,
     ],
@@ -625,6 +654,18 @@ export function NewOrderPage() {
           </div>
 
           {selectedBrand && <BrandSnapshotGrid snapshot={toSnapshotPreview(selectedBrand)} />}
+
+          {flowInitialized && (
+            <OrderProcessFlowBuilder
+              value={processFlow}
+              catalogStages={catalogStages}
+              onChange={setProcessFlow}
+              onResetDefault={handleResetFlow}
+              disabled={createMutation.isPending}
+              title="Order Process Flow"
+              description="Pre-filled from Process Builder. Remove unnecessary steps, reorder sequences, pair parallel stages, or set order-specific SLA days."
+            />
+          )}
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <Button type="submit" disabled={createMutation.isPending}>

@@ -1,11 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   CreateSalesOrderInputSchema,
+  type OrderProcessStepDto,
+  UpdateOrderProcessFlowInputSchema,
+  buildDefaultOrderProcessFlow,
   calculateRequiredFoils,
   formatNextOrderNumber,
   formatOrderQtyDisplay,
   generateOrderNumberPrefix,
+  groupOrderProcessFlowByStep,
+  hasTerminalBeforeNonTerminal,
+  normalizeOrderProcessSteps,
+  syncOrderExecutionState,
+  toggleOrderStepParallel,
 } from './orders.js';
+import { type StageDefinitionDto } from './stages.js';
 import { OrdersListQuerySchema } from './dashboard.js';
 
 describe('Sales Order contracts & pure helpers', () => {
@@ -116,5 +125,243 @@ describe('Sales Order contracts & pure helpers', () => {
       fromDate: '12-01-2026',
     });
     expect(badDate.success).toBe(false);
+  });
+
+  it('builds, validates, toggles parallel groups, and evaluates true parallel execution for per-order process flows', () => {
+    const sampleCatalog: StageDefinitionDto[] = [
+      {
+        id: '65e000000000000000000001',
+        key: 'pis',
+        label: 'PIS Review',
+        description: '',
+        sequence: 1,
+        displayOrder: 1,
+        isParallel: false,
+        parallelGroupId: null,
+        isSequenceLocked: false,
+        isSystem: false,
+        isTerminal: false,
+        isActive: true,
+        showInSidebar: true,
+        sidebarPath: '/orders?stage=pis',
+        requiredPermission: 'pis:read',
+        colorToken: 'teal',
+        targetDays: 7,
+        fields: [],
+        version: 0,
+      },
+      {
+        id: '65e000000000000000000002',
+        key: 'artwork',
+        label: 'Artwork',
+        description: '',
+        sequence: 2,
+        displayOrder: 2,
+        isParallel: false,
+        parallelGroupId: null,
+        isSequenceLocked: false,
+        isSystem: false,
+        isTerminal: false,
+        isActive: true,
+        showInSidebar: true,
+        sidebarPath: '/orders?stage=artwork',
+        requiredPermission: 'artwork:read',
+        colorToken: 'violet',
+        targetDays: 5,
+        fields: [],
+        version: 0,
+      },
+      {
+        id: '65e000000000000000000003',
+        key: 'qc',
+        label: 'QC',
+        description: '',
+        sequence: 3,
+        displayOrder: 3,
+        isParallel: false,
+        parallelGroupId: null,
+        isSequenceLocked: false,
+        isSystem: false,
+        isTerminal: false,
+        isActive: false, // archived globally -> omitted from new default order flow
+        showInSidebar: true,
+        sidebarPath: '/orders?stage=qc',
+        requiredPermission: 'qc:read',
+        colorToken: 'cyan',
+        targetDays: 3,
+        fields: [],
+        version: 0,
+      },
+      {
+        id: '65e000000000000000000004',
+        key: 'dispatched',
+        label: 'Dispatched',
+        description: '',
+        sequence: 4,
+        displayOrder: 4,
+        isParallel: false,
+        parallelGroupId: null,
+        isSequenceLocked: true,
+        isSystem: false,
+        isTerminal: true,
+        isActive: true,
+        showInSidebar: true,
+        sidebarPath: '/orders?stage=dispatched',
+        requiredPermission: 'dispatched:read',
+        colorToken: 'emerald',
+        targetDays: null,
+        fields: [],
+        version: 0,
+      },
+    ];
+
+    // Default flow excludes archived stages and preserves order
+    const defaultFlow = buildDefaultOrderProcessFlow(sampleCatalog);
+    expect(defaultFlow.map((s) => s.stageKey)).toEqual(['pis', 'artwork', 'dispatched']);
+
+    // Reject duplicate stageKey in CreateSalesOrderInputSchema.processFlow & UpdateOrderProcessFlowInputSchema
+    const dupCreate = CreateSalesOrderInputSchema.safeParse({
+      plant: 'Beta',
+      productType: 'Dry Syrup',
+      orderDate: '2026-12-15',
+      partyName: 'Afrinext',
+      productId: '65b300000000000000000001',
+      qtyNos: 1000,
+      shelfLifeMonths: 24,
+      processFlow: [
+        { stageKey: 'pis', isParallel: false },
+        { stageKey: 'pis', isParallel: false },
+      ],
+    });
+    expect(dupCreate.success).toBe(false);
+
+    const emptyUpdate = UpdateOrderProcessFlowInputSchema.safeParse({
+      processFlow: [],
+      version: 0,
+    });
+    expect(emptyUpdate.success).toBe(false);
+
+    // Parallel toggle pairs Artwork with PIS (Step 1 Parallel) and supports multi-step groups
+    const paired = toggleOrderStepParallel(defaultFlow, 'artwork', true);
+    expect(paired.ok).toBe(true);
+    if (!paired.ok) return;
+    expect(paired.steps[0]?.sequence).toBe(1);
+    expect(paired.steps[1]?.sequence).toBe(1);
+    expect(paired.steps[0]?.parallelGroupId).toBe(paired.steps[1]?.parallelGroupId);
+    expect(paired.steps[2]?.sequence).toBe(2);
+
+    // Rejects pairing terminal stage
+    const termToggle = toggleOrderStepParallel(paired.steps, 'dispatched', true);
+    expect(termToggle.ok).toBe(false);
+
+    // Normalize + Group renders parallel Step 1 together
+    const normalized = normalizeOrderProcessSteps(paired.steps);
+    const groups = groupOrderProcessFlowByStep(normalized);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]?.isParallel).toBe(true);
+    expect(groups[0]?.stages.map((s) => s.stageKey)).toEqual(['pis', 'artwork']);
+
+    // True parallel execution:
+    // 1. On creation: BOTH pis & artwork start in_progress; activeStageKeys = ['pis', 'artwork']; earliest deadline = artwork (5d)
+    const initial = syncOrderExecutionState({
+      processFlow: normalized,
+      stageStatuses: {},
+      orderStatus: 'ACTIVE',
+      nowIso: '2026-12-15T00:00:00.000Z',
+    });
+    expect(initial.stageStatuses.pis).toBe('in_progress');
+    expect(initial.stageStatuses.artwork).toBe('in_progress');
+    expect(initial.stageStatuses.dispatched).toBe('upcoming');
+    expect(initial.activeStageKeys).toEqual(['pis', 'artwork']);
+    expect(initial.stageKey).toBe('artwork'); // artwork due in 5d vs pis 7d
+    expect(initial.stageCompletionDays).toBe(5);
+
+    // 2. Completing artwork ONLY leaves Step 1 active on pis (does NOT advance to Step 2 yet!)
+    const afterArtwork: OrderProcessStepDto[] = initial.processFlow.map((step) =>
+      step.stageKey === 'artwork' ? { ...step, completedAt: '2026-12-16T00:00:00.000Z' } : step,
+    );
+    const mid = syncOrderExecutionState({
+      processFlow: afterArtwork,
+      stageStatuses: { ...initial.stageStatuses, artwork: 'completed' },
+      orderStatus: 'ACTIVE',
+      nowIso: '2026-12-16T00:00:00.000Z',
+    });
+    expect(mid.stageStatuses.pis).toBe('in_progress');
+    expect(mid.stageStatuses.dispatched).toBe('upcoming');
+    expect(mid.activeStageKeys).toEqual(['pis']);
+    expect(mid.stageKey).toBe('pis');
+    expect(mid.stageStartedAt).toBe('2026-12-15T00:00:00.000Z');
+    expect(mid.stageCompletionDays).toBe(7);
+
+    // 3. Completing pis finishes Step 1 -> advances to Step 2 (dispatched)!
+    const afterPis: OrderProcessStepDto[] = mid.processFlow.map((step) =>
+      step.stageKey === 'pis' ? { ...step, completedAt: '2026-12-17T00:00:00.000Z' } : step,
+    );
+    const step2 = syncOrderExecutionState({
+      processFlow: afterPis,
+      stageStatuses: { ...mid.stageStatuses, pis: 'completed' },
+      orderStatus: 'ACTIVE',
+      nowIso: '2026-12-17T00:00:00.000Z',
+    });
+    expect(step2.stageStatuses.dispatched).toBe('in_progress');
+    expect(step2.activeStageKeys).toEqual(['dispatched']);
+    expect(step2.stageKey).toBe('dispatched');
+    expect(step2.stageCompletionDays).toBeNull();
+
+    // Terminal-before-non-terminal guard, parallel unpair/guards, CANCELLED/DISPATCHED/empty states
+    expect(hasTerminalBeforeNonTerminal(step2.processFlow)).toBe(false);
+    expect(hasTerminalBeforeNonTerminal([step2.processFlow[2]!, step2.processFlow[0]!])).toBe(true);
+
+    expect(toggleOrderStepParallel(normalized, 'unknown', true).ok).toBe(false);
+    expect(toggleOrderStepParallel(normalized, 'pis', true).ok).toBe(false);
+    expect(toggleOrderStepParallel(normalized, 'artwork', true, new Set(['artwork'])).ok).toBe(
+      false,
+    );
+    expect(toggleOrderStepParallel(normalized, 'artwork', true, new Set(['pis'])).ok).toBe(false);
+    expect(toggleOrderStepParallel([normalized[2]!, normalized[0]!], 'pis', true).ok).toBe(false);
+
+    const unpaired = toggleOrderStepParallel(normalized, 'artwork', false);
+    expect(unpaired.ok).toBe(true);
+    if (unpaired.ok) {
+      expect(unpaired.steps[0]?.isParallel).toBe(false);
+      expect(unpaired.steps[1]?.isParallel).toBe(false);
+    }
+
+    // Raw isParallel without explicit parallelGroupId auto-pairs with preceding step
+    const autoPaired = normalizeOrderProcessSteps([
+      { stageKey: 'pis', isParallel: false, isTerminal: false },
+      { stageKey: 'artwork', isParallel: true, isTerminal: false },
+      { stageKey: 'pm_supply', isParallel: true, isTerminal: false },
+    ]);
+    expect(autoPaired[0]?.isParallel).toBe(true);
+    expect(autoPaired[1]?.sequence).toBe(1);
+    expect(autoPaired[2]?.sequence).toBe(1);
+
+    expect(
+      syncOrderExecutionState({
+        processFlow: step2.processFlow,
+        stageStatuses: step2.stageStatuses,
+        orderStatus: 'CANCELLED',
+        nowIso: '2026-12-18T00:00:00.000Z',
+      }).stageKey,
+    ).toBe('cancelled');
+
+    const doneState = syncOrderExecutionState({
+      processFlow: step2.processFlow,
+      stageStatuses: {},
+      orderStatus: 'DISPATCHED',
+      nowIso: '2026-12-18T00:00:00.000Z',
+    });
+    expect(doneState.activeStageKeys).toEqual([]);
+    expect(doneState.stageStatuses.dispatched).toBe('completed');
+
+    expect(
+      syncOrderExecutionState({
+        processFlow: [],
+        stageStatuses: {},
+        orderStatus: 'ACTIVE',
+        nowIso: '2026-12-18T00:00:00.000Z',
+      }).stageKey,
+    ).toBe('unassigned');
   });
 });

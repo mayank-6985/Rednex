@@ -4,6 +4,7 @@ import {
   type CreateSalesOrderInput,
   type NextOrderNumberQuery,
   type OrdersListQuery,
+  type UpdateOrderProcessFlowInput,
   type UpdateOrderStageInput,
   type UpdateOrderStageSlaInput,
   type UpdateSalesOrderInput,
@@ -19,6 +20,7 @@ import {
   fetchOrderById,
   fetchOrders,
   updateOrder,
+  updateOrderProcessFlow,
   updateOrderStage,
   updateOrderStageSla,
 } from '../services/orders.service';
@@ -97,6 +99,20 @@ export function useCancelOrder(orderId: string) {
       queryClient.setQueryData(ordersQueryKeys.detail(orderId), updated);
       void queryClient.invalidateQueries({ queryKey: ordersQueryKeys.all });
       void queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
+    },
+  });
+}
+
+export function useUpdateOrderProcessFlow(orderId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: UpdateOrderProcessFlowInput) => updateOrderProcessFlow(orderId, payload),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(ordersQueryKeys.detail(orderId), updated);
+      void queryClient.invalidateQueries({ queryKey: ordersQueryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: stagesQueryKeys.all });
     },
   });
 }

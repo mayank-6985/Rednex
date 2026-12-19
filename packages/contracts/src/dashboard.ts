@@ -60,6 +60,8 @@ export const RecentOrderDtoSchema = z.object({
   stageKey: z.string().min(1),
   stageLabel: z.string().min(1),
   stageColorToken: StageColorTokenSchema,
+  activeStageKeys: z.array(z.string()).default([]),
+  processStepCount: z.number().int().min(0).optional(),
   status: OrderStatusSchema,
   qaStatus: QaStatusSchema,
   orderDate: z.string().min(1),

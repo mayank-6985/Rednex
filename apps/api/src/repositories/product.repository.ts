@@ -270,25 +270,41 @@ export function toProductBrandDto(
     market: doc.market,
     mrp: doc.mrp ?? null,
     shelfLifeMonths: doc.shelfLifeMonths,
-    packagingOptions: {
-      monoBox: Boolean(doc.packagingOptions.monoBox),
-      monoBoxQty: doc.packagingOptions.monoBoxQty,
-      hasMotherBox: Boolean(doc.packagingOptions.hasMotherBox),
-      motherBoxNos: doc.packagingOptions.motherBoxNos,
-      hasShrink: Boolean(doc.packagingOptions.hasShrink),
-      shrinkNos: doc.packagingOptions.shrinkNos,
-      insert: Boolean(doc.packagingOptions.insert),
-      hasColor: Boolean(doc.packagingOptions.hasColor),
-      colorName: doc.packagingOptions.colorName,
-      hasFlavour: Boolean(doc.packagingOptions.hasFlavour),
-      flavourName: doc.packagingOptions.flavourName,
-      hasBatchNo: Boolean(doc.packagingOptions.hasBatchNo),
-      batches: doc.packagingOptions.batches ?? [],
-    },
+    packagingOptions: sanitizePackagingOptions(doc.packagingOptions),
     status: doc.status,
     version: doc.__v,
     createdAt: doc.createdAt.toISOString(),
     updatedAt: doc.updatedAt.toISOString(),
+  };
+}
+
+export function sanitizePackagingOptions(
+  opts: ProductDoc['packagingOptions'],
+): ProductBrandDto['packagingOptions'] {
+  return {
+    monoBox: Boolean(opts.monoBox),
+    ...(opts.monoBoxQty !== undefined && opts.monoBoxQty !== null
+      ? { monoBoxQty: opts.monoBoxQty }
+      : {}),
+    hasMotherBox: Boolean(opts.hasMotherBox),
+    ...(opts.motherBoxNos !== undefined && opts.motherBoxNos !== null
+      ? { motherBoxNos: opts.motherBoxNos }
+      : {}),
+    hasShrink: Boolean(opts.hasShrink),
+    ...(opts.shrinkNos !== undefined && opts.shrinkNos !== null
+      ? { shrinkNos: opts.shrinkNos }
+      : {}),
+    insert: Boolean(opts.insert),
+    hasColor: Boolean(opts.hasColor),
+    ...(opts.colorName !== undefined && opts.colorName !== null
+      ? { colorName: opts.colorName }
+      : {}),
+    hasFlavour: Boolean(opts.hasFlavour),
+    ...(opts.flavourName !== undefined && opts.flavourName !== null
+      ? { flavourName: opts.flavourName }
+      : {}),
+    hasBatchNo: Boolean(opts.hasBatchNo),
+    batches: opts.batches ?? [],
   };
 }
 

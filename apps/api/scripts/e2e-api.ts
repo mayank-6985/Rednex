@@ -17,6 +17,9 @@ const productSlaMigration =
 const salesOrderMigration = require('../migrations/20261215000003-sales-order-workflow.cjs') as {
   up: (db: mongoose.mongo.Db) => Promise<void>;
 };
+const processFlowMigration = require('../migrations/20261218000004-per-order-process-flow.cjs') as {
+  up: (db: mongoose.mongo.Db) => Promise<void>;
+};
 
 async function main() {
   const replSet = await MongoMemoryReplSet.create({
@@ -40,6 +43,7 @@ async function main() {
   await indexMigration.up(mongoose.connection.db!);
   await productSlaMigration.up(mongoose.connection.db!);
   await salesOrderMigration.up(mongoose.connection.db!);
+  await processFlowMigration.up(mongoose.connection.db!);
   await runSeed();
   await disconnectDatabase();
 

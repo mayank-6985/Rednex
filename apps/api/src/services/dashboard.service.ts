@@ -18,14 +18,22 @@ export const dashboardService = {
       baseMatch.plant = effectivePlant;
     }
 
-    const recentMatch: FilterQuery<OrderDoc> = {};
+    const andConditions: FilterQuery<OrderDoc>[] = [];
     if (query.stage) {
-      recentMatch.stageKey = query.stage;
+      andConditions.push({
+        $or: [{ stageKey: query.stage }, { activeStageKeys: query.stage }],
+      });
     }
     if (query.search) {
       const pattern = new RegExp(escapeRegex(query.search), 'i');
-      recentMatch.$or = [{ orderNo: pattern }, { party: pattern }, { brand: pattern }];
+      andConditions.push({ $or: [{ orderNo: pattern }, { party: pattern }, { brand: pattern }] });
     }
+    const recentMatch: FilterQuery<OrderDoc> =
+      andConditions.length === 1
+        ? andConditions[0]!
+        : andConditions.length > 1
+          ? { $and: andConditions }
+          : {};
 
     const [stageDocs, facet] = await Promise.all([
       stageRepository.findAllActive(),
@@ -45,28 +53,44 @@ export const dashboardService = {
     >();
 
     for (const row of facet.activeSlaRows) {
-      const st = stageByKey.get(row.stageKey);
-      const effectiveDays = row.stageCompletionDays ?? st?.targetDays ?? null;
-      const sla = computeStageSlaStatus(row.stageStartedAt, effectiveDays, 'ACTIVE');
-      const bucket = slaBuckets.get(row.stageKey) ?? {
-        pendingCount: 0,
-        overdueCount: 0,
-        dueSoonCount: 0,
-      };
-      bucket.pendingCount += 1;
-      if (sla.state === 'overdue') {
-        bucket.overdueCount += 1;
+      const keys =
+        row.activeStageKeys && row.activeStageKeys.length > 0
+          ? Array.from(new Set(row.activeStageKeys))
+          : [row.stageKey];
+      let hasOverdue = false;
+      let hasDueSoon = false;
+
+      for (const key of keys) {
+        const flowStep = row.processFlow?.find((s) => s.stageKey === key);
+        const st = stageByKey.get(key);
+        const startedAt = flowStep?.startedAt ?? row.stageStartedAt;
+        const effectiveDays =
+          flowStep?.targetDays ?? row.stageCompletionDays ?? st?.targetDays ?? null;
+        const sla = computeStageSlaStatus(startedAt, effectiveDays, 'ACTIVE');
+        const bucket = slaBuckets.get(key) ?? {
+          pendingCount: 0,
+          overdueCount: 0,
+          dueSoonCount: 0,
+        };
+        bucket.pendingCount += 1;
+        if (sla.state === 'overdue') {
+          bucket.overdueCount += 1;
+          hasOverdue = true;
+        } else if (sla.state === 'due_soon') {
+          bucket.dueSoonCount += 1;
+          hasDueSoon = true;
+        }
+        slaBuckets.set(key, bucket);
+      }
+
+      if (hasOverdue) {
         overdueTotal += 1;
-      } else if (sla.state === 'due_soon') {
-        bucket.dueSoonCount += 1;
+      } else if (hasDueSoon) {
         dueSoonTotal += 1;
       }
-      slaBuckets.set(row.stageKey, bucket);
     }
 
-    const recentOrders = facet.recentOrders.map((order) =>
-      mapOrderDocToDto(order, stageByKey.get(order.stageKey)),
-    );
+    const recentOrders = facet.recentOrders.map((order) => mapOrderDocToDto(order, stageByKey));
 
     return {
       kpis: {
