@@ -6,20 +6,27 @@ import {
   type NextOrderNumberDto,
   type NextOrderNumberQuery,
   type OrderBrandSnapshot,
+  type OrderProcessStepDto,
+  type OrderProcessStepInput,
   type OrdersListQuery,
   PERMISSIONS,
   type RecentOrderDto,
   type SalesOrderDetailDto,
   type StageStatusValue,
+  type UpdateOrderProcessFlowInput,
   type UpdateOrderStageInput,
   type UpdateOrderStageSlaInput,
   type UpdateSalesOrderInput,
+  buildDefaultOrderProcessFlow,
   calculateRequiredFoils,
   formatNextOrderNumber,
   generateOrderNumberPrefix,
   getProcessUpdatePermission,
   hasPermission,
+  hasTerminalBeforeNonTerminal,
   isBoxStripProductType,
+  normalizeOrderProcessSteps,
+  syncOrderExecutionState,
   validateDynamicStageData,
 } from '@sanolet/contracts';
 import mongoose, { type FilterQuery } from 'mongoose';
@@ -31,14 +38,102 @@ import {
   mapOrderDocToDto,
   type OrderDoc,
   orderRepository,
+  resolveOrderProcessFlow,
+  toOrderProcessStepDocs,
 } from '@/repositories/order.repository';
 import { productRepository, toProductBrandDto } from '@/repositories/product.repository';
-import { stageRepository, toStageDto } from '@/repositories/stage.repository';
+import {
+  type StageDefinitionDoc,
+  stageRepository,
+  toStageDto,
+} from '@/repositories/stage.repository';
 
 function assertPlantAccess(actor: AuthUserDto, orderPlant: string, message: string): void {
   if (actor.plantScope !== 'All' && orderPlant !== actor.plantScope) {
     throw new AppError({ status: 403, code: 'FORBIDDEN', message });
   }
+}
+
+function hasNonEmptyStageData(data: Record<string, unknown> | undefined): boolean {
+  if (!data) return false;
+  return Object.values(data).some((val) => {
+    if (val === undefined || val === null || val === '') return false;
+    if (Array.isArray(val) && val.length === 0) return false;
+    return true;
+  });
+}
+
+function buildHydratedOrderProcessFlow(params: {
+  requestedSteps: readonly OrderProcessStepInput[];
+  allStages: readonly StageDefinitionDoc[];
+  existingFlow?: readonly OrderProcessStepDto[];
+  existingStatuses?: Readonly<Record<string, StageStatusValue>>;
+}): OrderProcessStepDto[] {
+  const globalByKey = new Map(params.allStages.map((s) => [s.key, s]));
+  const existingByKey = new Map((params.existingFlow ?? []).map((s) => [s.stageKey, s]));
+
+  const rawSteps: OrderProcessStepDto[] = params.requestedSteps.map((req, index) => {
+    const globalDoc = globalByKey.get(req.stageKey);
+    const prevStep = existingByKey.get(req.stageKey);
+    if (!globalDoc && !prevStep) {
+      throw new AppError({
+        status: 404,
+        code: 'NOT_FOUND',
+        message: `Process "${req.stageKey}" was not found.`,
+      });
+    }
+    if (!prevStep && globalDoc && !globalDoc.isActive) {
+      throw new AppError({
+        status: 409,
+        code: 'CONFLICT',
+        message: `Archived process "${globalDoc.label}" cannot be added to an order.`,
+      });
+    }
+
+    const isCompleted = params.existingStatuses?.[req.stageKey] === 'completed';
+    if (isCompleted && prevStep) {
+      return {
+        ...prevStep,
+        isParallel: prevStep.isTerminal ? false : req.isParallel,
+        parallelGroupId: prevStep.isTerminal ? null : (req.parallelGroupId ?? null),
+      };
+    }
+
+    const sourceDto = globalDoc ? toStageDto(globalDoc) : null;
+    const isTerminal = sourceDto?.isTerminal ?? prevStep?.isTerminal ?? false;
+    const targetDays = isTerminal
+      ? null
+      : req.targetDays !== undefined
+        ? req.targetDays
+        : (prevStep?.targetDays ?? sourceDto?.targetDays ?? null);
+
+    return {
+      stageKey: req.stageKey,
+      label: sourceDto?.label ?? prevStep!.label,
+      description: sourceDto?.description ?? prevStep!.description ?? '',
+      sequence: index + 1,
+      displayOrder: index + 1,
+      isParallel: isTerminal ? false : req.isParallel,
+      parallelGroupId: isTerminal ? null : (req.parallelGroupId ?? null),
+      isTerminal,
+      isActive: sourceDto ? sourceDto.isActive : (prevStep?.isActive ?? true),
+      colorToken: sourceDto?.colorToken ?? prevStep!.colorToken,
+      targetDays,
+      fields: sourceDto?.fields ?? prevStep!.fields ?? [],
+      startedAt: prevStep?.startedAt ?? null,
+      completedAt: prevStep?.completedAt ?? null,
+    };
+  });
+
+  const normalized = normalizeOrderProcessSteps(rawSteps);
+  if (hasTerminalBeforeNonTerminal(normalized)) {
+    throw new AppError({
+      status: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Final stages must be placed at the end of the process flow.',
+    });
+  }
+  return normalized;
 }
 
 export const orderService = {
@@ -62,41 +157,45 @@ export const orderService = {
     }
 
     const effectivePlant = actor.plantScope !== 'All' ? actor.plantScope : query.plant;
-    const filter: FilterQuery<OrderDoc> = {};
+    const andClauses: FilterQuery<OrderDoc>[] = [];
     if (effectivePlant !== 'All') {
-      filter.plant = effectivePlant;
+      andClauses.push({ plant: effectivePlant });
     }
 
     const statusParam = query.status && query.status !== 'all' ? query.status.toLowerCase() : null;
     if (statusParam === 'cancelled') {
-      filter.status = 'CANCELLED';
+      andClauses.push({ status: 'CANCELLED' });
     } else if (statusParam === 'dispatched') {
-      filter.status = 'DISPATCHED';
+      andClauses.push({ status: 'DISPATCHED' });
     } else if (statusParam === 'active') {
-      filter.status = 'ACTIVE';
+      andClauses.push({ status: 'ACTIVE' });
     } else if (statusParam) {
-      filter.stageKey = statusParam;
+      andClauses.push({ $or: [{ stageKey: statusParam }, { activeStageKeys: statusParam }] });
     } else if (query.stage && query.stage !== 'all') {
-      filter.stageKey = query.stage.toLowerCase();
+      const targetStage = query.stage.toLowerCase();
+      andClauses.push({ $or: [{ stageKey: targetStage }, { activeStageKeys: targetStage }] });
     }
 
     if (query.fromDate || query.toDate) {
       const dateRange: Record<string, Date> = {};
       if (query.fromDate) dateRange.$gte = new Date(`${query.fromDate}T00:00:00.000Z`);
       if (query.toDate) dateRange.$lte = new Date(`${query.toDate}T23:59:59.999Z`);
-      filter.orderDate = dateRange;
+      andClauses.push({ orderDate: dateRange });
     }
 
     if (query.search) {
       const pattern = new RegExp(escapeRegex(query.search), 'i');
-      filter.$or = [{ orderNo: pattern }, { party: pattern }, { brand: pattern }];
+      andClauses.push({ $or: [{ orderNo: pattern }, { party: pattern }, { brand: pattern }] });
     }
+
+    const filter: FilterQuery<OrderDoc> =
+      andClauses.length === 1 ? andClauses[0]! : andClauses.length > 1 ? { $and: andClauses } : {};
 
     const orderDocs = await orderRepository.findByFilter(filter);
     const stageByKey = new Map(stages.map(toStageDto).map((st) => [st.key, st]));
 
     const filteredDtos = orderDocs
-      .map((doc) => mapOrderDocToDto(doc, stageByKey.get(doc.stageKey)))
+      .map((doc) => mapOrderDocToDto(doc, stageByKey))
       .filter((dto) => {
         if (query.sla === 'overdue') return dto.slaState === 'overdue';
         if (query.sla === 'due_soon') return dto.slaState === 'due_soon';
@@ -204,13 +303,37 @@ export const orderService = {
       };
 
       const stages = await stageRepository.findAll(session);
-      const activeOrdered = stages
-        .filter((s) => s.isActive)
-        .sort((a, b) => a.displayOrder - b.displayOrder);
-      const activeNonTerminal = activeOrdered.filter((s) => !s.isTerminal);
-      const firstStage = activeNonTerminal[0] ?? activeOrdered[0];
-      const initialStageKey = firstStage?.key ?? 'unassigned';
+      const activeGlobalStages = stages.filter((s) => s.isActive);
       const now = new Date();
+      const nowIso = now.toISOString();
+
+      let candidateFlow: OrderProcessStepDto[];
+      if (input.processFlow !== undefined) {
+        if (input.processFlow.length === 0 && activeGlobalStages.length > 0) {
+          throw new AppError({
+            status: 400,
+            code: 'VALIDATION_ERROR',
+            message: 'Select at least one process for this order.',
+          });
+        }
+        candidateFlow = buildHydratedOrderProcessFlow({
+          requestedSteps: input.processFlow,
+          allStages: stages,
+        });
+      } else {
+        candidateFlow = buildDefaultOrderProcessFlow(activeGlobalStages.map(toStageDto));
+      }
+
+      const synced = syncOrderExecutionState({
+        processFlow: candidateFlow,
+        stageStatuses: {},
+        orderStatus: 'ACTIVE',
+        nowIso,
+      });
+      const initialStageKey = synced.stageKey;
+      const firstLabels = synced.activeStageKeys
+        .map((k) => synced.processFlow.find((s) => s.stageKey === k)?.label ?? k)
+        .join(' & ');
 
       const prefix = generateOrderNumberPrefix(input.plant, input.productType, input.orderDate);
       const nextSeq = (await orderRepository.findMaxOrderSequenceForPrefix(prefix, session)) + 1;
@@ -227,11 +350,6 @@ export const orderService = {
       const displayBrand = productDto.brandName
         ? `${productDto.brandName} (${productDto.genericName})`
         : productDto.genericName;
-
-      const stageStatuses: Record<string, StageStatusValue> = {};
-      for (const st of activeOrdered) {
-        stageStatuses[st.key] = st.key === initialStageKey ? 'in_progress' : 'upcoming';
-      }
 
       const created = await orderRepository.create(
         {
@@ -255,18 +373,20 @@ export const orderService = {
           remarks: input.remarks?.trim() || null,
           cancelReason: null,
           stageKey: initialStageKey,
+          activeStageKeys: synced.activeStageKeys,
           status: 'ACTIVE',
           qaStatus: 'NOT_APPLICABLE',
           orderDate: new Date(`${input.orderDate}T00:00:00.000Z`),
-          stageStartedAt: now,
-          stageCompletionDays: firstStage?.targetDays ?? null,
-          stageStatuses,
+          stageStartedAt: new Date(synced.stageStartedAt),
+          stageCompletionDays: synced.stageCompletionDays,
+          processFlow: toOrderProcessStepDocs(synced.processFlow),
+          stageStatuses: synced.stageStatuses,
           stageData: {},
           history: [
             {
               _id: new mongoose.Types.ObjectId(),
               action: 'order_created',
-              summary: `Created sales order ${orderNo} at ${firstStage?.label ?? initialStageKey}`,
+              summary: `Created sales order ${orderNo} at ${firstLabels || initialStageKey}`,
               actorName: actor.name,
               actorEmail: actor.email,
               stageKey: initialStageKey,
@@ -279,7 +399,8 @@ export const orderService = {
         session,
       );
 
-      return mapOrderDocToDetailDto(created, firstStage, actorPermissions, stages);
+      const firstGlobal = stages.find((s) => s.key === initialStageKey);
+      return mapOrderDocToDetailDto(created, firstGlobal, actorPermissions, stages);
     });
   },
 
@@ -436,6 +557,7 @@ export const orderService = {
         {
           status: 'CANCELLED',
           stageKey: 'cancelled',
+          activeStageKeys: [],
           cancelReason: reason,
           stageCompletionDays: null,
         },
@@ -494,23 +616,46 @@ export const orderService = {
       }
 
       const stages = await stageRepository.findAll(session);
-      const stageDoc = stages.find((s) => s.key === normalizedStageKey);
-      if (!stageDoc) {
+      const effectiveFlow = resolveOrderProcessFlow(existing, stages);
+      const flowStep = effectiveFlow.find((s) => s.stageKey === normalizedStageKey);
+      const globalStageDoc = stages.find((s) => s.key === normalizedStageKey);
+
+      if (globalStageDoc && !globalStageDoc.isActive) {
+        throw new AppError({
+          status: 409,
+          code: 'CONFLICT',
+          message: `Process "${globalStageDoc.label}" is archived and cannot be updated.`,
+        });
+      }
+
+      if (effectiveFlow.length > 0 && !flowStep) {
+        if (globalStageDoc) {
+          throw new AppError({
+            status: 409,
+            code: 'INVALID_STAGE_SEQUENCE',
+            message: `Process "${globalStageDoc.label}" is not part of this order's process flow.`,
+          });
+        }
         throw new AppError({
           status: 404,
           code: 'NOT_FOUND',
           message: `Process "${normalizedStageKey}" was not found.`,
         });
       }
-      if (!stageDoc.isActive) {
+
+      if (effectiveFlow.length === 0 && !globalStageDoc) {
         throw new AppError({
-          status: 409,
-          code: 'CONFLICT',
-          message: `Process "${stageDoc.label}" is archived and cannot be updated.`,
+          status: 404,
+          code: 'NOT_FOUND',
+          message: `Process "${normalizedStageKey}" was not found.`,
         });
       }
 
-      const validation = validateDynamicStageData(stageDoc.fields ?? [], input.mode, input.data);
+      const fields = flowStep?.fields ?? globalStageDoc?.fields ?? [];
+      const stageLabel = flowStep?.label ?? globalStageDoc?.label ?? normalizedStageKey;
+      const isTerminalStep = flowStep?.isTerminal ?? globalStageDoc?.isTerminal ?? false;
+
+      const validation = validateDynamicStageData(fields, input.mode, input.data);
       if (!validation.success) {
         const fieldErrors: Record<string, string[]> = {};
         for (const issue of validation.error.issues) {
@@ -525,40 +670,46 @@ export const orderService = {
         });
       }
 
-      const activeOrdered = stages
-        .filter((s) => s.isActive)
-        .sort((a, b) => a.displayOrder - b.displayOrder);
-      const stageLabel = stageDoc.label;
-
       const now = new Date();
+      const nowIso = now.toISOString();
       const setFields: Record<string, unknown> = {
         [`stageData.${normalizedStageKey}`]: validation.data,
       };
       let nextStageKey = existing.stageKey;
 
       if (input.mode === 'complete') {
-        setFields[`stageStatuses.${normalizedStageKey}`] = 'completed';
-
-        if (stageDoc.isTerminal) {
-          nextStageKey = stageDoc.key;
-          setFields.status = 'DISPATCHED';
-          setFields.stageKey = stageDoc.key;
-          setFields.stageCompletionDays = null;
-        } else if (existing.stageKey === normalizedStageKey || existing.stageKey === 'unassigned') {
-          const currentIndex = activeOrdered.findIndex((s) => s.key === normalizedStageKey);
-          const nextStage = currentIndex >= 0 ? activeOrdered[currentIndex + 1] : undefined;
-          if (nextStage) {
-            nextStageKey = nextStage.key;
-            setFields.stageKey = nextStage.key;
-            setFields.stageStartedAt = now;
-            setFields.stageCompletionDays = nextStage.targetDays ?? null;
-            setFields[`stageStatuses.${nextStage.key}`] = 'in_progress';
-          }
-        }
+        const nextStatuses: Record<string, StageStatusValue> = {
+          ...(existing.stageStatuses ?? {}),
+          [normalizedStageKey]: 'completed',
+        };
+        const updatedFlow = effectiveFlow.map((step) =>
+          step.stageKey === normalizedStageKey ? { ...step, completedAt: nowIso } : step,
+        );
+        const nextOrderStatus = isTerminalStep ? 'DISPATCHED' : 'ACTIVE';
+        const synced = syncOrderExecutionState({
+          processFlow: updatedFlow,
+          stageStatuses: nextStatuses,
+          orderStatus: nextOrderStatus,
+          nowIso,
+        });
+        nextStageKey = synced.stageKey;
+        setFields.status = nextOrderStatus;
+        setFields.stageStatuses = synced.stageStatuses;
+        setFields.processFlow = toOrderProcessStepDocs(synced.processFlow);
+        setFields.activeStageKeys = synced.activeStageKeys;
+        setFields.stageKey = synced.stageKey;
+        setFields.stageStartedAt = new Date(synced.stageStartedAt);
+        setFields.stageCompletionDays = synced.stageCompletionDays;
       } else {
         const currentStageStatus = existing.stageStatuses?.[normalizedStageKey];
         if (currentStageStatus !== 'completed') {
           setFields[`stageStatuses.${normalizedStageKey}`] = 'in_progress';
+        }
+        if (
+          (!existing.processFlow || existing.processFlow.length === 0) &&
+          effectiveFlow.length > 0
+        ) {
+          setFields.processFlow = toOrderProcessStepDocs(effectiveFlow);
         }
       }
 
@@ -583,6 +734,156 @@ export const orderService = {
 
       const finalStage = stages.find((s) => s.key === (updated?.stageKey ?? nextStageKey));
       return mapOrderDocToDetailDto(updated ?? existing, finalStage, actorPermissions, stages);
+    });
+  },
+
+  async updateOrderProcessFlow(
+    actor: AuthUserDto,
+    actorPermissions: ReadonlySet<string>,
+    orderId: string,
+    input: UpdateOrderProcessFlowInput,
+  ): Promise<SalesOrderDetailDto> {
+    return withTransaction(async (session) => {
+      const existing = await orderRepository.findById(orderId, session);
+      if (!existing) {
+        throw new AppError({ status: 404, code: 'NOT_FOUND', message: 'Order not found.' });
+      }
+      assertPlantAccess(
+        actor,
+        existing.plant,
+        'You cannot modify orders outside your assigned plant.',
+      );
+      if (existing.status !== 'ACTIVE') {
+        throw new AppError({
+          status: 409,
+          code: 'CONFLICT',
+          message: 'Completed or cancelled orders cannot modify their process flow.',
+        });
+      }
+      if ((existing.version ?? 0) !== input.version) {
+        throw new AppError({
+          status: 409,
+          code: 'CONFLICT',
+          message: 'This order was updated by another user. Refresh and retry.',
+        });
+      }
+
+      const allStages = await stageRepository.findAll(session);
+      const existingFlow = resolveOrderProcessFlow(existing, allStages);
+      const existingStatuses = existing.stageStatuses ?? {};
+      const existingData = existing.stageData ?? {};
+      const requestedKeySet = new Set(input.processFlow.map((s) => s.stageKey));
+
+      for (const prevStep of existingFlow) {
+        if (
+          existingStatuses[prevStep.stageKey] === 'completed' &&
+          !requestedKeySet.has(prevStep.stageKey)
+        ) {
+          throw new AppError({
+            status: 409,
+            code: 'INVALID_STAGE_SEQUENCE',
+            message: `Completed process "${prevStep.label}" cannot be removed from this order.`,
+          });
+        }
+        if (
+          !requestedKeySet.has(prevStep.stageKey) &&
+          hasNonEmptyStageData(existingData[prevStep.stageKey])
+        ) {
+          throw new AppError({
+            status: 409,
+            code: 'INVALID_STAGE_SEQUENCE',
+            message: `Process "${prevStep.label}" already has saved data and cannot be removed.`,
+          });
+        }
+      }
+
+      const hydrated = buildHydratedOrderProcessFlow({
+        requestedSteps: input.processFlow,
+        allStages,
+        existingFlow,
+        existingStatuses,
+      });
+
+      const firstIncompleteStep = hydrated.find(
+        (s) => existingStatuses[s.stageKey] !== 'completed',
+      );
+      const existingByKey = new Map(existingFlow.map((s) => [s.stageKey, s]));
+      if (firstIncompleteStep) {
+        for (const step of hydrated) {
+          if (
+            existingStatuses[step.stageKey] === 'completed' &&
+            step.sequence > firstIncompleteStep.sequence
+          ) {
+            throw new AppError({
+              status: 409,
+              code: 'INVALID_STAGE_SEQUENCE',
+              message: `Completed process "${step.label}" must remain ahead of incomplete steps.`,
+            });
+          }
+          if (existingStatuses[step.stageKey] === 'completed') {
+            const old = existingByKey.get(step.stageKey);
+            if (old && old.sequence === step.sequence) {
+              // Check if paired with a step that wasn't completed when it wasn't previously paired
+              const partnerIncomplete = hydrated.some(
+                (other) =>
+                  other.sequence === step.sequence &&
+                  existingStatuses[other.stageKey] !== 'completed' &&
+                  (!old.parallelGroupId ||
+                    old.parallelGroupId !== existingByKey.get(other.stageKey)?.parallelGroupId),
+              );
+              if (partnerIncomplete) {
+                throw new AppError({
+                  status: 409,
+                  code: 'INVALID_STAGE_SEQUENCE',
+                  message: `Completed process "${step.label}" cannot be paired with an incomplete process.`,
+                });
+              }
+            }
+          }
+        }
+      }
+
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const synced = syncOrderExecutionState({
+        processFlow: hydrated,
+        stageStatuses: existingStatuses,
+        orderStatus: 'ACTIVE',
+        nowIso,
+      });
+
+      const updated = await orderRepository.updateWithVersion(
+        orderId,
+        input.version,
+        {
+          processFlow: toOrderProcessStepDocs(synced.processFlow),
+          stageStatuses: synced.stageStatuses,
+          activeStageKeys: synced.activeStageKeys,
+          stageKey: synced.stageKey,
+          stageStartedAt: new Date(synced.stageStartedAt),
+          stageCompletionDays: synced.stageCompletionDays,
+        },
+        {
+          action: 'process_flow_updated',
+          summary: `Updated process flow (${synced.processFlow.length} ${synced.processFlow.length === 1 ? 'process' : 'processes'}) for ${existing.orderNo}`,
+          actorName: actor.name,
+          actorEmail: actor.email,
+          stageKey: synced.stageKey,
+          timestamp: now,
+        },
+        session,
+      );
+
+      if (!updated) {
+        throw new AppError({
+          status: 409,
+          code: 'CONFLICT',
+          message: 'This order was updated by another user. Refresh and retry.',
+        });
+      }
+
+      const primaryStage = allStages.find((s) => s.key === updated.stageKey);
+      return mapOrderDocToDetailDto(updated, primaryStage, actorPermissions, allStages);
     });
   },
 
@@ -670,11 +971,25 @@ export const orderService = {
       const st = stageDocs.find((s) => s.key === existing.stageKey);
 
       const nextStartedAt = input.stageStartedAt ? new Date(input.stageStartedAt) : undefined;
+      const nextFlowDocs =
+        existing.processFlow && existing.processFlow.length > 0
+          ? existing.processFlow.map((step) =>
+              step.stageKey === existing.stageKey && !step.isTerminal
+                ? {
+                    ...step,
+                    targetDays: input.stageCompletionDays,
+                    ...(nextStartedAt ? { startedAt: nextStartedAt } : {}),
+                  }
+                : step,
+            )
+          : undefined;
+
       const updated = await orderRepository.updateStageSla(
         orderId,
         {
           stageCompletionDays: input.stageCompletionDays,
           stageStartedAt: nextStartedAt,
+          processFlow: nextFlowDocs,
           historyEntry: {
             action: 'order_sla_updated',
             summary: `Updated completion days to ${input.stageCompletionDays} days`,

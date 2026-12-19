@@ -11,6 +11,7 @@ import {
   RecentOrderDtoSchema,
   type SalesOrderDetailDto,
   SalesOrderDetailDtoSchema,
+  type UpdateOrderProcessFlowInput,
   type UpdateOrderStageInput,
   type UpdateOrderStageSlaInput,
   type UpdateSalesOrderInput,
@@ -113,6 +114,18 @@ export async function updateOrderStage(
   payload: UpdateOrderStageInput,
 ): Promise<SalesOrderDetailDto> {
   const res = await apiRequest(`/api/orders/${orderId}/stages/${stageKey}`, {
+    method: 'PATCH',
+    body: payload,
+    schema: SalesOrderDetailDtoSchema,
+  });
+  return res.data;
+}
+
+export async function updateOrderProcessFlow(
+  orderId: string,
+  payload: UpdateOrderProcessFlowInput,
+): Promise<SalesOrderDetailDto> {
+  const res = await apiRequest(`/api/orders/${orderId}/process-flow`, {
     method: 'PATCH',
     body: payload,
     schema: SalesOrderDetailDtoSchema,

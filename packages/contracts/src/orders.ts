@@ -1,6 +1,12 @@
 import { z } from 'zod';
-import { ObjectIdStringSchema, PlantSchema } from './common.js';
+import { type ApiErrorCode, ObjectIdStringSchema, PlantSchema } from './common.js';
 import { RecentOrderDtoSchema } from './dashboard.js';
+import {
+  PROCESS_KEY_REGEX,
+  ProcessFieldDefinitionSchema,
+  StageColorTokenSchema,
+  type StageDefinitionDto,
+} from './stages.js';
 import {
   BottleSpecSchema,
   DrySyrupCapSpecSchema,
@@ -156,6 +162,56 @@ export type OrderBrandSnapshot = z.infer<typeof OrderBrandSnapshotSchema>;
 
 const OptionalPositiveInt = z.coerce.number().int().min(1).max(1_000_000_000).nullable().optional();
 
+export const OrderProcessStepInputSchema = z
+  .object({
+    stageKey: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(PROCESS_KEY_REGEX, 'Invalid process identifier.'),
+    isParallel: z.boolean().default(false),
+    parallelGroupId: z.string().trim().min(1).max(100).nullable().optional(),
+    targetDays: z.number().int().min(1).max(365).nullable().optional(),
+  })
+  .strict();
+export type OrderProcessStepInput = z.infer<typeof OrderProcessStepInputSchema>;
+
+export const OrderProcessStepDtoSchema = z.object({
+  stageKey: z.string().regex(PROCESS_KEY_REGEX),
+  label: z.string().trim().min(1).max(50),
+  description: z.string().trim().max(240).default(''),
+  sequence: z.number().int().min(1),
+  displayOrder: z.number().int().min(1),
+  isParallel: z.boolean(),
+  parallelGroupId: z.string().min(1).nullable(),
+  isTerminal: z.boolean(),
+  isActive: z.boolean().default(true),
+  colorToken: StageColorTokenSchema,
+  targetDays: z.number().int().min(0).max(365).nullable(),
+  fields: z.array(ProcessFieldDefinitionSchema).default([]),
+  startedAt: z.string().nullable().default(null),
+  completedAt: z.string().nullable().default(null),
+});
+export type OrderProcessStepDto = z.infer<typeof OrderProcessStepDtoSchema>;
+
+function validateUniqueOrderStepKeys(
+  steps: readonly { stageKey: string }[],
+  ctx: z.RefinementCtx,
+): void {
+  const seen = new Set<string>();
+  for (let i = 0; i < steps.length; i += 1) {
+    const key = steps[i]!.stageKey;
+    if (seen.has(key)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['processFlow', i, 'stageKey'],
+        message: `Process "${key}" can only appear once in an order flow.`,
+      });
+    }
+    seen.add(key);
+  }
+}
+
 export const CreateSalesOrderInputSchema = z
   .object({
     plant: PlantSchema,
@@ -167,8 +223,9 @@ export const CreateSalesOrderInputSchema = z
     qtyStrip: OptionalPositiveInt,
     qtyNos: z.coerce.number().int().min(1, 'Quantity of nos must be at least 1').max(1_000_000_000),
     shelfLifeMonths: ShelfLifeMonthsSchema,
-    rate: z.coerce.number().min(0, 'Rate cannot be negative').max(1_000_000).nullable().optional(),
+    rate: z.coerce.number().min(0).max(1_000_000).nullable().optional(),
     remarks: z.string().trim().max(1000).optional(),
+    processFlow: z.array(OrderProcessStepInputSchema).max(40).optional(),
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -196,8 +253,25 @@ export const CreateSalesOrderInputSchema = z
         });
       }
     }
+    if (data.processFlow) {
+      validateUniqueOrderStepKeys(data.processFlow, ctx);
+    }
   });
 export type CreateSalesOrderInput = z.infer<typeof CreateSalesOrderInputSchema>;
+
+export const UpdateOrderProcessFlowInputSchema = z
+  .object({
+    processFlow: z
+      .array(OrderProcessStepInputSchema)
+      .min(1, 'Select at least one process for this order.')
+      .max(40),
+    version: z.number().int().min(0),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    validateUniqueOrderStepKeys(data.processFlow, ctx);
+  });
+export type UpdateOrderProcessFlowInput = z.infer<typeof UpdateOrderProcessFlowInputSchema>;
 
 export const UpdateSalesOrderInputSchema = z
   .object({
@@ -246,6 +320,7 @@ export const OrderHistoryActionSchema = z.enum([
   'order_updated',
   'order_cancelled',
   'order_sla_updated',
+  'process_flow_updated',
   'stage_draft_saved',
   'stage_completed',
   'comment_added',
@@ -287,6 +362,7 @@ export const SalesOrderDetailDtoSchema = RecentOrderDtoSchema.extend({
   cancelReason: z.string().nullable().default(null),
   version: z.number().int().min(0).default(0),
   canViewRates: z.boolean().default(false),
+  processFlow: z.array(OrderProcessStepDtoSchema).default([]),
   accessibleStageKeys: z.array(z.string()).default([]),
   editableStageKeys: z.array(z.string()).default([]),
   stageStatuses: z.record(StageStatusValueSchema).default({}),
@@ -297,3 +373,405 @@ export const SalesOrderDetailDtoSchema = RecentOrderDtoSchema.extend({
   updatedAt: z.string().min(1),
 });
 export type SalesOrderDetailDto = z.infer<typeof SalesOrderDetailDtoSchema>;
+
+export interface OrderProcessStepGroup {
+  stepNumber: number;
+  isParallel: boolean;
+  parallelGroupId: string | null;
+  stages: OrderProcessStepDto[];
+}
+
+export interface OrderStepShape {
+  stageKey: string;
+  label?: string;
+  isParallel: boolean;
+  parallelGroupId?: string | null;
+  isTerminal: boolean;
+}
+
+export type NormalizedOrderStep<T extends OrderStepShape> = Omit<
+  T,
+  'sequence' | 'displayOrder' | 'isParallel' | 'parallelGroupId'
+> & {
+  sequence: number;
+  displayOrder: number;
+  isParallel: boolean;
+  parallelGroupId: string | null;
+};
+
+export type OrderFlowToggleResult<T extends OrderStepShape> =
+  | { ok: true; steps: NormalizedOrderStep<T>[] }
+  | { ok: false; code: ApiErrorCode; message: string };
+
+const MS_PER_DAY_ORDER = 86_400_000;
+
+/**
+ * Normalizes displayOrder, contiguous parallelGroupId assignments, and logical step numbers.
+ * Singleton parallel flags (size < 2) are automatically cleared so parallel steps always contain >= 2 stages.
+ */
+export function normalizeOrderProcessSteps<T extends OrderStepShape>(
+  steps: readonly T[],
+): NormalizedOrderStep<T>[] {
+  const provisionalIds: Array<string | null> = steps.map(() => null);
+  let autoGroupSeq = 0;
+
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i]!;
+    if (step.isTerminal || !step.isParallel) {
+      continue;
+    }
+    const explicitId = step.parallelGroupId?.trim() || null;
+    if (explicitId) {
+      provisionalIds[i] = explicitId;
+      continue;
+    }
+    if (i > 0 && !steps[i - 1]!.isTerminal) {
+      if (!provisionalIds[i - 1]) {
+        autoGroupSeq += 1;
+        provisionalIds[i - 1] = `parallel-${steps[i - 1]!.stageKey}-${autoGroupSeq}`;
+      }
+      provisionalIds[i] = provisionalIds[i - 1]!;
+    }
+  }
+
+  // Collapse any non-contiguous duplicate groupIds by assigning unique span IDs
+  const spanIds: Array<string | null> = steps.map(() => null);
+  const usedSpanIds = new Set<string>();
+  let activeSpanId: string | null = null;
+  let activeRawId: string | null = null;
+  let spanCounter = 0;
+
+  for (let i = 0; i < steps.length; i += 1) {
+    const raw = provisionalIds[i];
+    if (!raw) {
+      activeSpanId = null;
+      activeRawId = null;
+      continue;
+    }
+    if (raw === activeRawId && activeSpanId) {
+      spanIds[i] = activeSpanId;
+    } else {
+      spanCounter += 1;
+      activeRawId = raw;
+      activeSpanId = usedSpanIds.has(raw) ? `${raw}-${spanCounter}` : raw;
+      usedSpanIds.add(activeSpanId);
+      spanIds[i] = activeSpanId;
+    }
+  }
+
+  const groupSizes = new Map<string, number>();
+  for (const id of spanIds) {
+    if (id) groupSizes.set(id, (groupSizes.get(id) ?? 0) + 1);
+  }
+
+  let stepNumber = 0;
+  let prevGroup: string | null = null;
+
+  return steps.map((step, index) => {
+    const spanId = spanIds[index] ?? null;
+    const validParallel = Boolean(spanId && (groupSizes.get(spanId) ?? 0) >= 2 && !step.isTerminal);
+    const resolvedGroupId: string | null = validParallel && spanId ? spanId : null;
+
+    if (resolvedGroupId && resolvedGroupId === prevGroup) {
+      // Share sequence with the preceding parallel step.
+    } else {
+      stepNumber += 1;
+    }
+    prevGroup = resolvedGroupId;
+
+    return {
+      ...step,
+      displayOrder: index + 1,
+      sequence: stepNumber,
+      isParallel: validParallel,
+      parallelGroupId: resolvedGroupId,
+    };
+  });
+}
+
+export function buildDefaultOrderProcessFlow(
+  stages: readonly StageDefinitionDto[],
+): OrderProcessStepDto[] {
+  const ordered = [...stages]
+    .filter((s) => s.isActive)
+    .sort((a, b) => a.displayOrder - b.displayOrder || a.sequence - b.sequence);
+
+  return normalizeOrderProcessSteps(
+    ordered.map((stage) => ({
+      stageKey: stage.key,
+      label: stage.label,
+      description: stage.description ?? '',
+      sequence: stage.sequence,
+      displayOrder: stage.displayOrder,
+      isParallel: stage.isParallel,
+      parallelGroupId: stage.parallelGroupId,
+      isTerminal: stage.isTerminal,
+      isActive: stage.isActive,
+      colorToken: stage.colorToken,
+      targetDays: stage.targetDays ?? null,
+      fields: stage.fields ?? [],
+      startedAt: null,
+      completedAt: null,
+    })),
+  );
+}
+
+export function hasTerminalBeforeNonTerminal(steps: readonly { isTerminal: boolean }[]): boolean {
+  let seenTerminal = false;
+  for (const step of steps) {
+    if (step.isTerminal) {
+      seenTerminal = true;
+    } else if (seenTerminal) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function toggleOrderStepParallel<T extends OrderStepShape>(
+  steps: readonly T[],
+  targetStageKey: string,
+  nextIsParallel: boolean,
+  completedKeys?: ReadonlySet<string>,
+): OrderFlowToggleResult<T> {
+  const idx = steps.findIndex((s) => s.stageKey === targetStageKey);
+  if (idx === -1) {
+    return { ok: false, code: 'NOT_FOUND', message: 'Process step not found in this order.' };
+  }
+  const target = steps[idx]!;
+  if (target.isTerminal) {
+    return {
+      ok: false,
+      code: 'SYSTEM_STAGE_PROTECTED',
+      message: 'Final stages cannot run in parallel.',
+    };
+  }
+  if (completedKeys?.has(target.stageKey)) {
+    return {
+      ok: false,
+      code: 'INVALID_STAGE_SEQUENCE',
+      message: 'Completed stages cannot be changed.',
+    };
+  }
+
+  if (!nextIsParallel) {
+    const next = steps.map((step, i) =>
+      i === idx ? { ...step, isParallel: false, parallelGroupId: null } : step,
+    );
+    return { ok: true, steps: normalizeOrderProcessSteps(next) };
+  }
+
+  if (idx === 0) {
+    return {
+      ok: false,
+      code: 'INVALID_STAGE_SEQUENCE',
+      message: 'The first process cannot be marked parallel with a preceding step.',
+    };
+  }
+  const previous = steps[idx - 1]!;
+  if (previous.isTerminal) {
+    return {
+      ok: false,
+      code: 'SYSTEM_STAGE_PROTECTED',
+      message: 'Cannot pair with a final stage.',
+    };
+  }
+  if (completedKeys?.has(previous.stageKey)) {
+    return {
+      ok: false,
+      code: 'INVALID_STAGE_SEQUENCE',
+      message: `Cannot pair with completed process "${previous.label ?? previous.stageKey}".`,
+    };
+  }
+
+  const groupId = previous.parallelGroupId ?? `parallel-${previous.stageKey}-${target.stageKey}`;
+  const next = steps.map((step, i) => {
+    if (i === idx || i === idx - 1) {
+      return { ...step, isParallel: true, parallelGroupId: groupId };
+    }
+    return step;
+  });
+  return { ok: true, steps: normalizeOrderProcessSteps(next) };
+}
+
+export function groupOrderProcessFlowByStep(
+  steps: readonly OrderProcessStepDto[],
+): OrderProcessStepGroup[] {
+  const ordered = [...steps].sort(
+    (a, b) => a.displayOrder - b.displayOrder || a.sequence - b.sequence,
+  );
+  const groups: OrderProcessStepGroup[] = [];
+
+  for (const step of ordered) {
+    const previous = groups[groups.length - 1];
+    if (
+      previous &&
+      step.isParallel &&
+      step.parallelGroupId !== null &&
+      previous.parallelGroupId === step.parallelGroupId
+    ) {
+      previous.stages.push(step);
+      previous.isParallel = true;
+    } else {
+      groups.push({
+        stepNumber: step.sequence,
+        isParallel: step.isParallel && step.parallelGroupId !== null,
+        parallelGroupId: step.parallelGroupId,
+        stages: [step],
+      });
+    }
+  }
+  return groups;
+}
+
+export interface SyncOrderExecutionInput {
+  processFlow: readonly OrderProcessStepDto[];
+  stageStatuses: Readonly<Record<string, StageStatusValue>>;
+  orderStatus: 'ACTIVE' | 'DISPATCHED' | 'CANCELLED';
+  nowIso: string;
+}
+
+export interface SyncOrderExecutionOutput {
+  processFlow: OrderProcessStepDto[];
+  stageStatuses: Record<string, StageStatusValue>;
+  activeStageKeys: string[];
+  stageKey: string;
+  stageStartedAt: string;
+  stageCompletionDays: number | null;
+}
+
+/**
+ * Computes true parallel execution state across an order's custom processFlow:
+ * - Every uncompleted stage in the earliest incomplete step-group runs together (`in_progress`).
+ * - The order only advances to the next step once every stage in the active group is completed.
+ * - `stageKey` / `stageStartedAt` / `stageCompletionDays` track the tightest active deadline.
+ */
+export function syncOrderExecutionState(input: SyncOrderExecutionInput): SyncOrderExecutionOutput {
+  const normalized = normalizeOrderProcessSteps(input.processFlow);
+  const nextStatuses: Record<string, StageStatusValue> = {};
+
+  if (input.orderStatus === 'CANCELLED') {
+    for (const step of normalized) {
+      const prev = input.stageStatuses[step.stageKey];
+      nextStatuses[step.stageKey] =
+        prev === 'completed' || prev === 'in_progress' || prev === 'upcoming' ? prev : 'upcoming';
+    }
+    return {
+      processFlow: normalized.map((s) => ({ ...s })),
+      stageStatuses: nextStatuses,
+      activeStageKeys: [],
+      stageKey: 'cancelled',
+      stageStartedAt: input.nowIso,
+      stageCompletionDays: null,
+    };
+  }
+
+  if (normalized.length === 0) {
+    return {
+      processFlow: [],
+      stageStatuses: {},
+      activeStageKeys: [],
+      stageKey: input.orderStatus === 'DISPATCHED' ? 'dispatched' : 'unassigned',
+      stageStartedAt: input.nowIso,
+      stageCompletionDays: null,
+    };
+  }
+
+  if (input.orderStatus === 'DISPATCHED') {
+    const updated = normalized.map((step) => {
+      nextStatuses[step.stageKey] = 'completed';
+      return {
+        ...step,
+        startedAt: step.startedAt ?? input.nowIso,
+        completedAt: step.completedAt ?? input.nowIso,
+      };
+    });
+    const terminalOrLast =
+      [...updated].reverse().find((s) => s.isTerminal) ?? updated[updated.length - 1]!;
+    return {
+      processFlow: updated,
+      stageStatuses: nextStatuses,
+      activeStageKeys: [],
+      stageKey: terminalOrLast.stageKey,
+      stageStartedAt: terminalOrLast.startedAt ?? input.nowIso,
+      stageCompletionDays: null,
+    };
+  }
+
+  for (const step of normalized) {
+    nextStatuses[step.stageKey] =
+      input.stageStatuses[step.stageKey] === 'completed' ? 'completed' : 'upcoming';
+  }
+
+  const groups = groupOrderProcessFlowByStep(normalized);
+  const activeGroup = groups.find((group) =>
+    group.stages.some((step) => nextStatuses[step.stageKey] !== 'completed'),
+  );
+
+  if (!activeGroup) {
+    const last = normalized[normalized.length - 1]!;
+    return {
+      processFlow: normalized.map((s) => ({ ...s })),
+      stageStatuses: nextStatuses,
+      activeStageKeys: [],
+      stageKey: last.stageKey,
+      stageStartedAt: last.startedAt ?? input.nowIso,
+      stageCompletionDays: null,
+    };
+  }
+
+  const activeSet = new Set(activeGroup.stages.map((s) => s.stageKey));
+  const updatedFlow = normalized.map((step) => {
+    if (nextStatuses[step.stageKey] === 'completed') {
+      return {
+        ...step,
+        completedAt: step.completedAt ?? input.nowIso,
+      };
+    }
+    if (activeSet.has(step.stageKey)) {
+      nextStatuses[step.stageKey] = 'in_progress';
+      return {
+        ...step,
+        startedAt: step.startedAt ?? input.nowIso,
+        completedAt: null,
+      };
+    }
+    if (step.sequence > activeGroup.stepNumber) {
+      nextStatuses[step.stageKey] = 'upcoming';
+      return {
+        ...step,
+        startedAt: null,
+        completedAt: null,
+      };
+    }
+    return { ...step };
+  });
+
+  const activeSteps = updatedFlow.filter((s) => nextStatuses[s.stageKey] === 'in_progress');
+  const activeStageKeys = activeSteps.map((s) => s.stageKey);
+
+  // Choose primary stage with the tightest (earliest) SLA deadline, fallback to first active step.
+  let primaryStep = activeSteps[0]!;
+  let bestDueMs = Number.POSITIVE_INFINITY;
+  for (const step of activeSteps) {
+    if (step.targetDays !== null && !step.isTerminal) {
+      const startMs = Date.parse(step.startedAt ?? input.nowIso);
+      const dueMs =
+        (Number.isNaN(startMs) ? Date.parse(input.nowIso) : startMs) +
+        step.targetDays * MS_PER_DAY_ORDER;
+      if (dueMs < bestDueMs) {
+        bestDueMs = dueMs;
+        primaryStep = step;
+      }
+    }
+  }
+
+  return {
+    processFlow: updatedFlow,
+    stageStatuses: nextStatuses,
+    activeStageKeys,
+    stageKey: primaryStep.stageKey,
+    stageStartedAt: primaryStep.startedAt ?? input.nowIso,
+    stageCompletionDays: primaryStep.isTerminal ? null : (primaryStep.targetDays ?? null),
+  };
+}

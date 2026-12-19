@@ -145,6 +145,77 @@ test.describe('Sanolet full-stack E2E (real Next.js API + MongoMemoryReplSet + V
     await deleteDialog.getByRole('button', { name: /archive instead/i }).click();
     await expect(page.getByTestId('archived-stage-intake_check')).toBeVisible();
 
+    // 3b. Per-Order Dynamic Process Flow: multiple custom steps, skip step, parallel execution, active edit
+    for (const procName of ['QA Review', 'Artwork Spec', 'Packing Check']) {
+      await page.getByRole('button', { name: 'Create Process', exact: true }).click();
+      dialog = page.getByRole('dialog');
+      await dialog.getByLabel(/process name/i).fill(procName);
+      await dialog.getByRole('button', { name: /^create process$/i }).click();
+      const procKey = procName.toLowerCase().replaceAll(' ', '_');
+      await expect(page.getByTestId(`stage-row-${procKey}`)).toBeVisible();
+    }
+
+    await page.getByRole('link', { name: 'New Order', exact: true }).click();
+    await page.getByLabel(/Select plant/i).selectOption('General');
+    await page.getByLabel(/Product type/i).selectOption('Tablet');
+    await expect(page.getByLabel(/Order No/i)).toHaveValue(/SNL-GT-\d{4}-\d{2}-0002/);
+    await page.getByLabel(/Party Name/i).fill('E2E Custom Flow Corp');
+    await page.getByLabel(/Brand Name/i).click();
+    await page.getByRole('option', { name: /wellmet-500/i }).click();
+    await page.getByLabel(/Quantity of box/i).fill('100');
+    await page.getByLabel(/Quantity of strip/i).fill('1000');
+    await page.getByLabel(/Quantity of nos/i).fill('10000');
+
+    // Remove Packing Check and pair Artwork Spec in parallel with QA Review
+    await page.getByRole('button', { name: 'Remove Packing Check' }).click();
+    await expect(page.getByTestId('order-flow-step-packing_check')).toHaveCount(0);
+    await page.getByLabel('Parallel with previous for Artwork Spec').click();
+    await expect(page.getByTestId('order-flow-step-qa_review')).toContainText('Parallel Step');
+    await expect(page.getByTestId('order-flow-step-artwork_spec')).toContainText('Parallel Step');
+
+    await page.getByRole('button', { name: 'Create Order' }).click();
+    await expect(page).toHaveURL(/\/orders\/[a-f0-9]{24}$/);
+    await expect(page.getByTestId('stage-card-packing_check')).toHaveCount(0);
+
+    const qaCard = page.getByTestId('stage-card-qa_review');
+    const artworkSpecCard = page.getByTestId('stage-card-artwork_spec');
+    const finalDispatchCard = page.getByTestId('stage-card-final_dispatch');
+    await expect(qaCard).toContainText('In progress');
+    await expect(artworkSpecCard).toContainText('In progress');
+    await expect(finalDispatchCard).toContainText('Upcoming');
+
+    // Complete first parallel process -> order stays in Artwork Spec without advancing
+    await qaCard.getByRole('button', { name: /save qa review/i }).click();
+    await expect(page.getByRole('status')).toContainText(/saved and completed qa review/i);
+    await expect(qaCard).toContainText('Completed');
+    await expect(artworkSpecCard).toContainText('In progress');
+    await expect(finalDispatchCard).toContainText('Upcoming');
+
+    // Complete second parallel process -> order advances to Final Dispatch
+    await artworkSpecCard.getByRole('button', { name: /save artwork spec/i }).click();
+    await expect(page.getByRole('status')).toContainText(/saved and completed artwork spec/i);
+    await page.reload();
+    await expect(page.getByTestId('stage-card-final_dispatch')).toContainText('In progress');
+
+    // Active-order Edit Process Flow: completed steps locked, re-add Packing Check before Final Dispatch
+    await page.getByRole('button', { name: 'Edit Process Flow' }).click();
+    const editFlowDlg = page.getByRole('dialog');
+    await expect(editFlowDlg.getByRole('button', { name: 'Remove QA Review' })).toBeDisabled();
+    await expect(editFlowDlg.getByRole('button', { name: 'Remove Artwork Spec' })).toBeDisabled();
+    await editFlowDlg.getByLabel('Add process from Process Builder').selectOption('packing_check');
+    await editFlowDlg.getByRole('button', { name: 'Add Process' }).click();
+    await editFlowDlg.getByRole('button', { name: 'Save Process Flow' }).click();
+    await expect(page.getByRole('status')).toContainText(/order process flow updated/i);
+    await expect(page.getByTestId('stage-card-packing_check')).toContainText('In progress');
+
+    // Verify zero horizontal overflow at 360px on dynamic Order Detail page
+    await page.setViewportSize({ width: 360, height: 800 });
+    const detailOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    );
+    expect(detailOverflow, 'Unexpected horizontal overflow on Order Detail at 360px').toBe(false);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
     // 4. User lifecycle: Create -> Forced Password Change -> Denied /users -> Admin Role Change -> Deactivate
     await page.getByRole('link', { name: 'Users & Roles', exact: true }).click();
     await page.getByRole('button', { name: 'New User' }).click();

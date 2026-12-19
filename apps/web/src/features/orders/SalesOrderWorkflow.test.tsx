@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -67,7 +67,9 @@ describe('Sales Order creation, dynamic process cards, RBAC isolation, comments 
 
     await user.click(screen.getByRole('button', { name: /create order/i }));
 
-    expect(await screen.findByRole('heading', { name: 'SNL-GT-2026-12-0001' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'SNL-GT-2026-12-0001' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect(screen.getByText('₹18,00,000.00')).toBeInTheDocument();
     expect(await screen.findByTestId('stage-card-pis')).toBeInTheDocument();
     for (const stageKey of [
@@ -166,7 +168,7 @@ describe('Sales Order creation, dynamic process cards, RBAC isolation, comments 
     await user.click(screen.getByRole('button', { name: /create order/i }));
 
     expect(
-      await screen.findByRole('heading', { name: /snl-bd-\d{4}-\d{2}-0002/i }),
+      await screen.findByRole('heading', { name: /snl-bd-\d{4}-\d{2}-0002/i }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(screen.getByText('HDPE')).toBeInTheDocument();
 
@@ -257,5 +259,211 @@ describe('Sales Order creation, dynamic process cards, RBAC isolation, comments 
     rerender(<BrandSnapshotGrid snapshot={{ ...external, productId: external.id }} />);
     expect(screen.getByText('External Property')).toBeInTheDocument();
     expect(screen.getByText('Lamitube')).toBeInTheDocument();
+  });
+
+  it('customizes per-order workflow at creation (skip, reorder, parallel pairing, SLA) and enforces true parallel advancement', async () => {
+    const user = userEvent.setup({ delay: null });
+    const { container } = renderWithProviders(<OrdersRoutes />, { route: '/orders/new' });
+
+    expect(await screen.findByRole('heading', { name: /new sales order/i })).toBeInTheDocument();
+    expect(await screen.findByTestId('order-flow-step-pm_supply')).toBeInTheDocument();
+
+    // Remove PM Supply and Packing, re-add PM Supply via dropdown, and test Reset to Default Flow
+    await user.click(screen.getByRole('button', { name: 'Remove PM Supply' }));
+    await user.click(screen.getByRole('button', { name: 'Remove Packing' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('order-flow-step-pm_supply')).not.toBeInTheDocument();
+    });
+    await user.selectOptions(
+      screen.getByLabelText('Add process from Process Builder'),
+      'pm_supply',
+    );
+    await user.click(screen.getByRole('button', { name: 'Add Process' }));
+    expect(await screen.findByTestId('order-flow-step-pm_supply')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Reset to Default Flow' }));
+    expect(await screen.findByTestId('order-flow-step-packing')).toBeInTheDocument();
+
+    // Remove PM Supply from this specific order's final flow
+    await user.click(screen.getByRole('button', { name: 'Remove PM Supply' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('order-flow-step-pm_supply')).not.toBeInTheDocument();
+    });
+
+    // Reorder QC up/down and drag-and-drop QC back before Production
+    await user.click(screen.getByRole('button', { name: 'Move QC up' }));
+    await user.click(screen.getByRole('button', { name: 'Move QC down' }));
+    const qcRow = screen.getByTestId('order-flow-step-qc');
+    const prodRow = screen.getByTestId('order-flow-step-production');
+    const dt = {
+      data: 'qc',
+      setData: (_t: string, v: string) => {
+        dt.data = v;
+      },
+      getData: () => dt.data,
+      effectAllowed: 'move',
+      dropEffect: 'move',
+    };
+    fireEvent.dragStart(qcRow, { dataTransfer: dt });
+    fireEvent.dragOver(prodRow, { dataTransfer: dt });
+    fireEvent.drop(prodRow, { dataTransfer: dt });
+    fireEvent.dragEnd(qcRow);
+
+    // Pair Artwork in parallel with PIS, toggle off and back on -> locks both move controls
+    await user.click(screen.getByLabelText('Parallel with previous for Artwork'));
+    await user.click(screen.getByLabelText('Parallel with previous for Artwork'));
+    await user.click(screen.getByLabelText('Parallel with previous for Artwork'));
+    expect(screen.getByRole('button', { name: 'Move PIS up' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Move Artwork down' })).toBeDisabled();
+
+    // Override SLA target days on Artwork
+    const artworkSlaInput = screen.getByLabelText('Target days for Artwork');
+    await user.clear(artworkSlaInput);
+    await user.type(artworkSlaInput, '9');
+
+    // Fill order details and verify zero a11y violations
+    await user.selectOptions(screen.getByLabelText(/select plant/i), 'General');
+    await user.selectOptions(screen.getByLabelText(/product type/i), 'Tablet');
+    await user.click(screen.getByLabelText(/brand name/i));
+    await user.click(await screen.findByRole('option', { name: /wellmet-500/i }));
+    await user.type(screen.getByLabelText(/party name/i), 'Parallel Pharma Ltd');
+    await user.type(screen.getByLabelText(/quantity of box/i), '1000');
+    await user.type(screen.getByLabelText(/quantity of strip/i), '10000');
+    await user.type(screen.getByLabelText(/quantity of nos/i), '100000');
+
+    const a11yBuilder = await axe(container);
+    expect(a11yBuilder).toHaveNoViolations();
+
+    await user.click(screen.getByRole('button', { name: /create order/i }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'SNL-GT-2026-12-0001' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    // Skipped PM Supply card is absent on this order
+    expect(screen.queryByTestId('stage-card-pm_supply')).not.toBeInTheDocument();
+
+    const pisCard = await screen.findByTestId('stage-card-pis');
+    const artworkCard = screen.getByTestId('stage-card-artwork');
+    const qcCard = screen.getByTestId('stage-card-qc');
+    expect(within(pisCard).getByText('In progress')).toBeInTheDocument();
+    expect(within(artworkCard).getByText('In progress')).toBeInTheDocument();
+    expect(within(qcCard).getByText('Upcoming')).toBeInTheDocument();
+
+    // Completing PIS alone must NOT advance QC until Artwork also completes
+    await user.click(within(pisCard).getByLabelText('COA'));
+    await user.click(within(pisCard).getByRole('button', { name: /save pis/i }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/saved and completed pis/i);
+
+    expect(within(pisCard).getByText('Completed')).toBeInTheDocument();
+    expect(within(artworkCard).getByText('In progress')).toBeInTheDocument();
+    expect(within(qcCard).getByText('Upcoming')).toBeInTheDocument();
+
+    // Completing Artwork unlocks the next sequential step (QC)
+    await user.type(within(artworkCard).getByLabelText(/artwork code/i), 'ART-PAR-01');
+    await user.type(within(artworkCard).getByLabelText(/approval date/i), '2026-12-18');
+    await user.click(within(artworkCard).getByRole('button', { name: /save artwork/i }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/saved and completed artwork/i);
+
+    await waitFor(() => {
+      expect(
+        within(screen.getByTestId('stage-card-qc')).getByText('In progress'),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it('edits process flow on an active order, locks completed and saved-data steps, and filters orders by active parallel stage', async () => {
+    const user = userEvent.setup({ delay: null });
+    const { container } = renderWithProviders(<OrdersRoutes />, {
+      route: '/orders/65c000000000000000000001',
+    });
+
+    expect(await screen.findByRole('heading', { name: 'SNL-BD-2026-12-0001' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /edit process flow/i }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^cancel$/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /edit process flow/i }));
+
+    const dialog = screen.getByRole('dialog');
+    // Completed PIS and saved-data Artwork cannot be removed
+    expect(within(dialog).getByRole('button', { name: 'Remove PIS' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Remove Artwork' })).toBeDisabled();
+
+    // Dropping a locked/completed step onto an active step surfaces a validation alert
+    fireEvent.drop(within(dialog).getByTestId('order-flow-step-qc'), {
+      dataTransfer: { getData: () => 'pis' },
+    });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      /parallel, completed, or final stages cannot be reordered/i,
+    );
+
+    // Upcoming QC step can be removed
+    await user.click(within(dialog).getByRole('button', { name: 'Remove QC' }));
+    expect(within(dialog).queryByTestId('order-flow-step-qc')).not.toBeInTheDocument();
+
+    // Stale version conflict displays error banner in dialog before succeeding with live version
+    const targetOrder = mockState.orders.find((o) => o.id === '65c000000000000000000001')!;
+    const savedVersion = targetOrder.version ?? 0;
+    targetOrder.version = savedVersion + 5;
+    await user.click(within(dialog).getByRole('button', { name: /save process flow/i }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/updated by another user/i);
+    targetOrder.version = savedVersion;
+
+    await user.click(within(dialog).getByRole('button', { name: /save process flow/i }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/order process flow updated/i);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    expect(screen.queryByTestId('stage-card-qc')).not.toBeInTheDocument();
+    expect(screen.getByText(/^process flow updated$/i)).toBeInTheDocument();
+
+    const a11yAfterEdit = await axe(container);
+    expect(a11yAfterEdit).toHaveNoViolations();
+  });
+
+  it('allows unassigned order creation when 0 global processes exist and matches parallel active stages in /orders filter', async () => {
+    const user = userEvent.setup({ delay: null });
+    // Case 1: create order when one parallel order exists and filter /orders?stage=artwork
+    const first = renderWithProviders(<OrdersRoutes />, { route: '/orders/new' });
+    expect(await screen.findByTestId('order-flow-step-artwork')).toBeInTheDocument();
+    await user.click(screen.getByLabelText('Parallel with previous for Artwork'));
+    await user.selectOptions(screen.getByLabelText(/select plant/i), 'General');
+    await user.selectOptions(screen.getByLabelText(/product type/i), 'Tablet');
+    await user.click(screen.getByLabelText(/brand name/i));
+    await user.click(await screen.findByRole('option', { name: /wellmet-500/i }));
+    await user.type(screen.getByLabelText(/party name/i), 'Multi Stage Match Party');
+    await user.type(screen.getByLabelText(/quantity of box/i), '100');
+    await user.type(screen.getByLabelText(/quantity of strip/i), '1000');
+    await user.type(screen.getByLabelText(/quantity of nos/i), '5000');
+    await user.click(screen.getByRole('button', { name: /create order/i }));
+    expect(
+      await screen.findByRole('heading', { name: 'SNL-GT-2026-12-0001' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    first.unmount();
+
+    const second = renderWithProviders(<OrdersRoutes />, { route: '/orders?stage=artwork' });
+    expect(await screen.findByText('Multi Stage Match Party')).toBeInTheDocument();
+    second.unmount();
+
+    // Case 2: 0 active processes yields empty flow cleanly and renders unassigned order detail
+    mockState.stages = [];
+    renderWithProviders(<OrdersRoutes />, { route: '/orders/new' });
+    expect(await screen.findByText(/no processes selected for this order/i)).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText(/select plant/i), 'General');
+    await user.selectOptions(screen.getByLabelText(/product type/i), 'Tablet');
+    await user.click(screen.getByLabelText(/brand name/i));
+    await user.click(await screen.findByRole('option', { name: /wellmet-500/i }));
+    await user.type(screen.getByLabelText(/party name/i), 'Unassigned Flow Corp');
+    await user.type(screen.getByLabelText(/quantity of box/i), '10');
+    await user.type(screen.getByLabelText(/quantity of strip/i), '100');
+    await user.type(screen.getByLabelText(/quantity of nos/i), '1000');
+    await user.click(screen.getByRole('button', { name: /create order/i }));
+    expect(
+      await screen.findByRole('heading', { name: 'SNL-GT-2026-12-0002' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/no processes configured yet/i)).toBeInTheDocument();
   });
 });

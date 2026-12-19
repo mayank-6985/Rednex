@@ -4,6 +4,7 @@ import {
   type OrderBrandSnapshot,
   type OrderCommentDto,
   type OrderHistoryEntryDto,
+  type OrderProcessStepDto,
   type OrderStatus,
   PERMISSIONS,
   type PackingMasterDto,
@@ -42,6 +43,8 @@ export interface MockOrderRecord {
   remarks?: string | null;
   cancelReason?: string | null;
   stageKey: string;
+  activeStageKeys?: string[];
+  processFlow?: OrderProcessStepDto[];
   status: OrderStatus;
   qaStatus: QaStatus;
   orderDate: string;

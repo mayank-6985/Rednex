@@ -94,11 +94,30 @@ function buildPersistencePayload(input: CreateProductBrandInput) {
     mrp: input.market === 'Domestic' ? (input.mrp?.trim() ?? null) : null,
     shelfLifeMonths: input.shelfLifeMonths,
     packagingOptions: {
-      ...input.packagingOptions,
-      monoBoxQty:
-        input.productType === 'Capsule' && input.packagingOptions.monoBox
-          ? input.packagingOptions.monoBoxQty
-          : undefined,
+      monoBox: input.packagingOptions.monoBox,
+      ...(input.productType === 'Capsule' &&
+      input.packagingOptions.monoBox &&
+      input.packagingOptions.monoBoxQty !== undefined
+        ? { monoBoxQty: input.packagingOptions.monoBoxQty }
+        : {}),
+      hasMotherBox: input.packagingOptions.hasMotherBox,
+      ...(input.packagingOptions.motherBoxNos !== undefined
+        ? { motherBoxNos: input.packagingOptions.motherBoxNos }
+        : {}),
+      hasShrink: input.packagingOptions.hasShrink,
+      ...(input.packagingOptions.shrinkNos !== undefined
+        ? { shrinkNos: input.packagingOptions.shrinkNos }
+        : {}),
+      insert: input.packagingOptions.insert,
+      hasColor: input.packagingOptions.hasColor,
+      ...(input.packagingOptions.colorName !== undefined
+        ? { colorName: input.packagingOptions.colorName }
+        : {}),
+      hasFlavour: input.packagingOptions.hasFlavour,
+      ...(input.packagingOptions.flavourName !== undefined
+        ? { flavourName: input.packagingOptions.flavourName }
+        : {}),
+      hasBatchNo: input.packagingOptions.hasBatchNo,
       batches: input.packagingOptions.hasBatchNo ? input.packagingOptions.batches : [],
     },
   };

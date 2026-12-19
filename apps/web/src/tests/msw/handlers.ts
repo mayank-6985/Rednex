@@ -11,11 +11,14 @@ import {
   LoginRequestSchema,
   NextOrderNumberQuerySchema,
   type OrderBrandSnapshot,
+  type OrderProcessStepDto,
+  type OrderProcessStepInput,
   OrdersListQuerySchema,
   PERMISSIONS,
   ReorderStagesInputSchema,
   type StageStatusValue,
   ToggleStageParallelInputSchema,
+  UpdateOrderProcessFlowInputSchema,
   UpdateOrderStageInputSchema,
   UpdateOrderStageSlaInputSchema,
   UpdateRoleRequestSchema,
@@ -26,6 +29,7 @@ import {
   UpdateUserStatusRequestSchema,
   UserListQuerySchema,
   applyParallelToggle,
+  buildDefaultOrderProcessFlow,
   buildFullPermissionCatalog,
   calculateRequiredFoils,
   computeStageSlaStatus,
@@ -35,10 +39,13 @@ import {
   getProcessReadPermission,
   getProcessUpdatePermission,
   hasPermission,
+  hasTerminalBeforeNonTerminal,
   isBoxStripProductType,
+  normalizeOrderProcessSteps,
   normalizeStageSequences,
   resolveEffectivePermissions,
   slugifyProcessKey,
+  syncOrderExecutionState,
   CreateProductBrandInputSchema,
   ProductListQuerySchema,
   UpdateProductBrandInputSchema,
@@ -78,10 +85,105 @@ function generateId(prefix: string): string {
   return `${prefix}${hex}`;
 }
 
+function resolveMockOrderProcessFlow(
+  order: (typeof mockState.orders)[number],
+): OrderProcessStepDto[] {
+  if (order.processFlow && order.processFlow.length > 0) {
+    return order.processFlow;
+  }
+  if (order.stageKey === 'unassigned') {
+    return [];
+  }
+  const activeOrdered = [...mockState.stages]
+    .filter((s) => s.isActive)
+    .sort((a, b) => a.displayOrder - b.displayOrder);
+  return buildDefaultOrderProcessFlow(activeOrdered);
+}
+
+function getActiveMockOrderStageKeys(order: (typeof mockState.orders)[number]): string[] {
+  if (order.activeStageKeys && order.activeStageKeys.length > 0) {
+    return order.activeStageKeys;
+  }
+  if (
+    order.status === 'ACTIVE' &&
+    order.stageKey &&
+    order.stageKey !== 'unassigned' &&
+    order.stageKey !== 'cancelled'
+  ) {
+    return [order.stageKey];
+  }
+  return [];
+}
+
+function hydrateMockOrderProcessFlow(
+  inputs: OrderProcessStepInput[],
+  existingFlow?: readonly OrderProcessStepDto[],
+): { ok: true; steps: OrderProcessStepDto[] } | { ok: false; response: ReturnType<typeof fail> } {
+  const existingMap = new Map((existingFlow ?? []).map((step) => [step.stageKey, step]));
+  const rawSteps: OrderProcessStepDto[] = [];
+  for (const item of inputs) {
+    const key = item.stageKey.trim().toLowerCase();
+    const stageDef = mockState.stages.find((s) => s.key === key);
+    const prev = existingMap.get(key);
+    if (!stageDef && !prev) {
+      return { ok: false, response: fail(404, 'NOT_FOUND', `Process "${key}" was not found.`) };
+    }
+    if (stageDef && !stageDef.isActive && !prev) {
+      return {
+        ok: false,
+        response: fail(
+          400,
+          'VALIDATION_ERROR',
+          `Archived process "${stageDef.label}" cannot be added.`,
+        ),
+      };
+    }
+    const isTerminal = stageDef?.isTerminal ?? prev?.isTerminal ?? false;
+    rawSteps.push({
+      stageKey: key,
+      label: stageDef?.label ?? prev?.label ?? key,
+      description: stageDef?.description ?? prev?.description ?? '',
+      sequence: rawSteps.length + 1,
+      displayOrder: rawSteps.length + 1,
+      isParallel: Boolean(item.isParallel),
+      parallelGroupId: item.isParallel ? (item.parallelGroupId ?? null) : null,
+      isTerminal,
+      isActive: stageDef?.isActive ?? prev?.isActive ?? true,
+      colorToken: stageDef?.colorToken ?? prev?.colorToken ?? 'sky',
+      targetDays: isTerminal
+        ? null
+        : item.targetDays !== undefined
+          ? item.targetDays
+          : (prev?.targetDays ?? stageDef?.targetDays ?? null),
+      fields: stageDef?.fields ?? prev?.fields ?? [],
+      startedAt: prev?.startedAt ?? null,
+      completedAt: prev?.completedAt ?? null,
+    });
+  }
+  const normalized = normalizeOrderProcessSteps(rawSteps);
+  if (hasTerminalBeforeNonTerminal(normalized)) {
+    return {
+      ok: false,
+      response: fail(
+        409,
+        'INVALID_STAGE_SEQUENCE',
+        'Terminal dispatch steps must remain at the end of the order process flow.',
+      ),
+    };
+  }
+  return { ok: true, steps: normalized };
+}
+
 function mapMockOrderDto(
   order: (typeof mockState.orders)[number],
   st?: (typeof mockState.stages)[number],
 ) {
+  const processFlow = resolveMockOrderProcessFlow(order);
+  const flowMap = new Map(processFlow.map((step) => [step.stageKey, step]));
+  const activeKeys = getActiveMockOrderStageKeys(order);
+  const primaryFlowStep =
+    flowMap.get(order.stageKey) ?? (activeKeys[0] ? flowMap.get(activeKeys[0]) : undefined);
+
   const badges: Array<{
     label: string;
     tone: 'primary' | 'info' | 'success' | 'warning' | 'danger' | 'neutral';
@@ -90,14 +192,21 @@ function mapMockOrderDto(
     badges.push({ label: 'Cancelled', tone: 'danger' });
   } else if (order.status === 'DISPATCHED') {
     badges.push({ label: 'Dispatched', tone: 'success' });
+  } else if (activeKeys.length > 0) {
+    for (const key of activeKeys) {
+      const label =
+        flowMap.get(key)?.label ?? mockState.stages.find((s) => s.key === key)?.label ?? key;
+      badges.push({ label, tone: 'primary' });
+    }
   } else {
-    badges.push({ label: st?.label ?? order.stageKey, tone: 'primary' });
+    badges.push({ label: primaryFlowStep?.label ?? st?.label ?? order.stageKey, tone: 'primary' });
   }
   if (order.qaStatus === 'PENDING' && order.status !== 'CANCELLED') {
     badges.push({ label: 'QA Pending', tone: 'warning' });
   }
 
-  const effectiveDays = order.stageCompletionDays ?? st?.targetDays ?? null;
+  const effectiveDays =
+    order.stageCompletionDays ?? primaryFlowStep?.targetDays ?? st?.targetDays ?? null;
   const sla = computeStageSlaStatus(order.stageStartedAt, effectiveDays, order.status);
   const qtyDisplay =
     order.qtyNos && order.qtyNos > 0
@@ -108,6 +217,17 @@ function mapMockOrderDto(
           qtyNos: order.qtyNos,
         })
       : undefined;
+
+  const resolvedStageLabel =
+    order.status === 'CANCELLED'
+      ? 'Cancelled'
+      : activeKeys.length > 1
+        ? activeKeys
+            .map(
+              (k) => flowMap.get(k)?.label ?? mockState.stages.find((s) => s.key === k)?.label ?? k,
+            )
+            .join(' + ')
+        : (primaryFlowStep?.label ?? st?.label ?? order.stageKey);
 
   return {
     id: order.id,
@@ -121,8 +241,10 @@ function mapMockOrderDto(
     qtyNos: order.qtyNos ?? null,
     qtyDisplay,
     stageKey: order.stageKey,
-    stageLabel: order.status === 'CANCELLED' ? 'Cancelled' : (st?.label ?? order.stageKey),
-    stageColorToken: st?.colorToken ?? 'slate',
+    activeStageKeys: activeKeys,
+    processStepCount: processFlow.length > 0 ? processFlow.length : undefined,
+    stageLabel: resolvedStageLabel,
+    stageColorToken: primaryFlowStep?.colorToken ?? st?.colorToken ?? 'slate',
     status: order.status,
     qaStatus: order.qaStatus,
     orderDate: order.orderDate,
@@ -154,22 +276,17 @@ function mapMockOrderDetailDto(
   const stageData: Record<string, Record<string, unknown>> = {};
   const stageStatuses: Record<string, StageStatusValue> = {};
 
-  const orderedStages = [...mockState.stages].sort((a, b) => a.displayOrder - b.displayOrder);
-  const activeSet = new Set(orderedStages.filter((s) => s.isActive).map((s) => s.key));
-  const stageKeys = orderedStages.map((s) => s.key);
-  const seenKeys = new Set(stageKeys);
-  for (const key of Object.keys(order.stageData ?? {})) {
-    if (!seenKeys.has(key)) {
-      seenKeys.add(key);
-      stageKeys.push(key);
-    }
-  }
-  for (const key of Object.keys(order.stageStatuses ?? {})) {
-    if (!seenKeys.has(key)) {
-      seenKeys.add(key);
-      stageKeys.push(key);
-    }
-  }
+  const processFlow = resolveMockOrderProcessFlow(order);
+  const activeStageSet = new Set(getActiveMockOrderStageKeys(order));
+  const stageKeys =
+    processFlow.length > 0
+      ? processFlow.map((s) => s.stageKey)
+      : Array.from(
+          new Set([
+            ...Object.keys(order.stageData ?? {}),
+            ...Object.keys(order.stageStatuses ?? {}),
+          ]),
+        );
 
   for (const key of stageKeys) {
     const canRead = hasPermission(perms, getProcessReadPermission(key));
@@ -178,14 +295,14 @@ function mapMockOrderDetailDto(
       accessibleStageKeys.push(key);
       stageData[key] = order.stageData?.[key] ?? {};
     }
-    if (canUpdate && activeSet.has(key)) editableStageKeys.push(key);
+    if (canUpdate) editableStageKeys.push(key);
 
     const existing = order.stageStatuses?.[key];
     if (existing) {
       stageStatuses[key] = existing;
     } else if (order.status === 'DISPATCHED') {
       stageStatuses[key] = 'completed';
-    } else if (order.stageKey === key && order.status === 'ACTIVE') {
+    } else if ((order.stageKey === key || activeStageSet.has(key)) && order.status === 'ACTIVE') {
       stageStatuses[key] = 'in_progress';
     } else {
       stageStatuses[key] = 'upcoming';
@@ -208,6 +325,7 @@ function mapMockOrderDetailDto(
     cancelReason: order.cancelReason ?? null,
     version: order.version ?? 0,
     canViewRates,
+    processFlow,
     accessibleStageKeys,
     editableStageKeys,
     stageStatuses,
@@ -234,6 +352,8 @@ function countMockOrderRefsForStage(stageKey: string): number {
   const key = stageKey.trim().toLowerCase();
   return mockState.orders.filter((order) => {
     if (order.stageKey === key) return true;
+    if (order.activeStageKeys?.includes(key)) return true;
+    if (order.processFlow?.some((step) => step.stageKey === key)) return true;
     const status = order.stageStatuses?.[key];
     if (status === 'in_progress' || status === 'completed') return true;
     const data = order.stageData?.[key];
@@ -501,15 +621,23 @@ export const handlers = [
 
     const counts = new Map<string, number>();
     for (const order of scopedOrders) {
-      if (order.status !== 'CANCELLED') {
+      if (order.status === 'CANCELLED') continue;
+      if (order.status === 'DISPATCHED') {
         counts.set(order.stageKey, (counts.get(order.stageKey) ?? 0) + 1);
+      } else {
+        for (const activeKey of getActiveMockOrderStageKeys(order)) {
+          counts.set(activeKey, (counts.get(activeKey) ?? 0) + 1);
+        }
       }
     }
 
     const searchLower = search?.toLowerCase() ?? '';
     const recentOrders = scopedOrders
       .filter((order) => {
-        if (stage && order.stageKey !== stage) return false;
+        if (stage) {
+          const activeKeys = getActiveMockOrderStageKeys(order);
+          if (order.stageKey !== stage && !activeKeys.includes(stage)) return false;
+        }
         if (!searchLower) return true;
         return (
           order.orderNo.toLowerCase().includes(searchLower) ||
@@ -530,20 +658,19 @@ export const handlers = [
     for (const order of scopedOrders) {
       if (order.status !== 'ACTIVE') continue;
       const dto = mapMockOrderDto(order, stageMap.get(order.stageKey));
-      const bucket = stageSlaBuckets.get(order.stageKey) ?? {
-        pendingCount: 0,
-        overdueCount: 0,
-        dueSoonCount: 0,
-      };
-      bucket.pendingCount += 1;
-      if (dto.slaState === 'overdue') {
-        bucket.overdueCount += 1;
-        overdueTotal += 1;
-      } else if (dto.slaState === 'due_soon') {
-        bucket.dueSoonCount += 1;
-        dueSoonTotal += 1;
+      if (dto.slaState === 'overdue') overdueTotal += 1;
+      else if (dto.slaState === 'due_soon') dueSoonTotal += 1;
+      for (const activeKey of getActiveMockOrderStageKeys(order)) {
+        const bucket = stageSlaBuckets.get(activeKey) ?? {
+          pendingCount: 0,
+          overdueCount: 0,
+          dueSoonCount: 0,
+        };
+        bucket.pendingCount += 1;
+        if (dto.slaState === 'overdue') bucket.overdueCount += 1;
+        else if (dto.slaState === 'due_soon') bucket.dueSoonCount += 1;
+        stageSlaBuckets.set(activeKey, bucket);
       }
-      stageSlaBuckets.set(order.stageKey, bucket);
     }
 
     return HttpResponse.json({
@@ -871,10 +998,17 @@ export const handlers = [
         else if (
           statusLower &&
           !['cancelled', 'dispatched', 'active'].includes(statusLower) &&
-          order.stageKey !== statusLower
+          order.stageKey !== statusLower &&
+          !getActiveMockOrderStageKeys(order).includes(statusLower)
         ) {
           return false;
-        } else if (!statusLower && stage && stage !== 'all' && order.stageKey !== stage) {
+        } else if (
+          !statusLower &&
+          stage &&
+          stage !== 'all' &&
+          order.stageKey !== stage &&
+          !getActiveMockOrderStageKeys(order).includes(stage)
+        ) {
           return false;
         }
         if (fromDate && order.orderDate < fromDate) return false;
@@ -944,9 +1078,14 @@ export const handlers = [
     const activeStages = [...mockState.stages]
       .filter((s) => s.isActive)
       .sort((a, b) => a.displayOrder - b.displayOrder);
-    const nonTerminal = activeStages.filter((s) => !s.isTerminal);
-    const firstStage = nonTerminal[0] ?? activeStages[0];
-    const initialStageKey = firstStage?.key ?? 'unassigned';
+    let resolvedFlow: OrderProcessStepDto[];
+    if (input.processFlow !== undefined) {
+      const hydrated = hydrateMockOrderProcessFlow(input.processFlow);
+      if (!hydrated.ok) return hydrated.response;
+      resolvedFlow = hydrated.steps;
+    } else {
+      resolvedFlow = buildDefaultOrderProcessFlow(activeStages);
+    }
     const prefix = generateOrderNumberPrefix(input.plant, input.productType, input.orderDate);
     const orderNo = formatNextOrderNumber(prefix, nextMockSequence(prefix));
     const foils = isBoxStripProductType(input.productType)
@@ -955,6 +1094,17 @@ export const handlers = [
     const rate = canWriteRates ? (input.rate ?? null) : null;
     const amount = rate !== null ? Math.round(rate * input.qtyNos * 100) / 100 : null;
     const now = new Date().toISOString();
+    const initialStatuses: Record<string, StageStatusValue> = {};
+    for (const step of resolvedFlow) {
+      initialStatuses[step.stageKey] = 'upcoming';
+    }
+    const synced = syncOrderExecutionState({
+      processFlow: resolvedFlow,
+      stageStatuses: initialStatuses,
+      orderStatus: 'ACTIVE',
+      nowIso: now,
+    });
+    const firstStage = mockState.stages.find((s) => s.key === synced.stageKey);
     const brandSnapshot: OrderBrandSnapshot = {
       productId: product.id,
       plant: product.plant,
@@ -1005,27 +1155,24 @@ export const handlers = [
       amount,
       remarks: input.remarks?.trim() || null,
       cancelReason: null,
-      stageKey: initialStageKey,
+      stageKey: synced.stageKey,
+      activeStageKeys: synced.activeStageKeys,
+      processFlow: synced.processFlow,
       status: 'ACTIVE' as const,
       qaStatus: 'PENDING' as const,
       orderDate: input.orderDate,
-      stageStartedAt: now,
-      stageCompletionDays: firstStage?.targetDays ?? null,
-      stageStatuses: Object.fromEntries(
-        activeStages.map((s) => [
-          s.key,
-          (s.key === initialStageKey ? 'in_progress' : 'upcoming') as StageStatusValue,
-        ]),
-      ),
+      stageStartedAt: synced.stageStartedAt,
+      stageCompletionDays: synced.stageCompletionDays,
+      stageStatuses: synced.stageStatuses,
       stageData: {},
       history: [
         {
           id: generateId('65h0'),
           action: 'order_created' as const,
-          summary: `Created sales order ${orderNo} at ${firstStage?.label ?? initialStageKey}`,
+          summary: `Created sales order ${orderNo} at ${firstStage?.label ?? synced.stageKey}`,
           actorName: auth.actor.name,
           actorEmail: auth.actor.email,
-          stageKey: initialStageKey,
+          stageKey: synced.stageKey,
           timestamp: now,
         },
       ],
@@ -1171,28 +1318,13 @@ export const handlers = [
         `You do not have permission to update the ${stageKey} process.`,
       );
     }
+    const order = mockState.orders.find((o) => o.id === String(params.id));
     const stageDoc = mockState.stages.find((s) => s.key === stageKey);
-    if (!stageDoc) {
+    const processFlow = order ? resolveMockOrderProcessFlow(order) : [];
+    const flowStep = processFlow.find((s) => s.stageKey === stageKey);
+    if (!flowStep && !stageDoc) {
       return fail(404, 'NOT_FOUND', `Process "${stageKey}" was not found.`);
     }
-    if (!stageDoc.isActive) {
-      return fail(409, 'CONFLICT', `Process "${stageDoc.label}" is archived.`);
-    }
-    const body = UpdateOrderStageInputSchema.safeParse(await request.json().catch(() => null));
-    if (!body.success) return fail(400, 'VALIDATION_ERROR', 'Invalid stage payload.');
-    const stageValid = validateDynamicStageData(
-      stageDoc.fields ?? [],
-      body.data.mode,
-      body.data.data,
-    );
-    if (!stageValid.success) {
-      return fail(
-        400,
-        'VALIDATION_ERROR',
-        stageValid.error.issues[0]?.message ?? 'Invalid stage fields.',
-      );
-    }
-    const order = mockState.orders.find((o) => o.id === String(params.id));
     if (!order) return fail(404, 'NOT_FOUND', 'Order not found.');
     if (auth.actor.plantScope !== 'All' && order.plant !== auth.actor.plantScope) {
       return fail(403, 'FORBIDDEN', 'You cannot modify orders outside your assigned plant.');
@@ -1200,33 +1332,49 @@ export const handlers = [
     if (order.status !== 'ACTIVE') {
       return fail(409, 'CONFLICT', 'Completed or cancelled orders cannot be modified.');
     }
-
-    const activeOrdered = [...mockState.stages]
-      .filter((s) => s.isActive)
-      .sort((a, b) => a.displayOrder - b.displayOrder);
-    const now = new Date().toISOString();
-
-    order.stageData = { ...(order.stageData ?? {}), [stageKey]: stageValid.data };
-    order.stageStatuses = { ...(order.stageStatuses ?? {}) };
-    if (body.data.mode === 'complete') {
-      order.stageStatuses[stageKey] = 'completed';
-      if (stageDoc.isTerminal) {
-        order.status = 'DISPATCHED';
-        order.stageKey = stageDoc.key;
-        order.stageCompletionDays = null;
-      } else if (order.stageKey === stageKey || order.stageKey === 'unassigned') {
-        const idx = activeOrdered.findIndex((s) => s.key === stageKey);
-        const nextStage = idx >= 0 ? activeOrdered[idx + 1] : undefined;
-        if (nextStage) {
-          order.stageKey = nextStage.key;
-          order.stageStartedAt = now;
-          order.stageCompletionDays = nextStage.targetDays ?? null;
-          order.stageStatuses[nextStage.key] = 'in_progress';
-        }
-      }
-    } else if (order.stageStatuses[stageKey] !== 'completed') {
-      order.stageStatuses[stageKey] = 'in_progress';
+    if (!flowStep) {
+      return fail(
+        409,
+        'CONFLICT',
+        `Process "${stageDoc?.label ?? stageKey}" is not part of this order's workflow.`,
+      );
     }
+    const body = UpdateOrderStageInputSchema.safeParse(await request.json().catch(() => null));
+    if (!body.success) return fail(400, 'VALIDATION_ERROR', 'Invalid stage payload.');
+    const fieldsToValidate =
+      flowStep.fields.length > 0 ? flowStep.fields : (stageDoc?.fields ?? []);
+    const stageValid = validateDynamicStageData(fieldsToValidate, body.data.mode, body.data.data);
+    if (!stageValid.success) {
+      return fail(
+        400,
+        'VALIDATION_ERROR',
+        stageValid.error.issues[0]?.message ?? 'Invalid stage fields.',
+      );
+    }
+
+    const now = new Date().toISOString();
+    order.stageData = { ...(order.stageData ?? {}), [stageKey]: stageValid.data };
+    const nextStatuses: Record<string, StageStatusValue> = { ...(order.stageStatuses ?? {}) };
+    if (body.data.mode === 'complete') {
+      nextStatuses[stageKey] = 'completed';
+    } else if (nextStatuses[stageKey] !== 'completed') {
+      nextStatuses[stageKey] = 'in_progress';
+    }
+    const nextOrderStatus =
+      body.data.mode === 'complete' && flowStep.isTerminal ? 'DISPATCHED' : order.status;
+    const synced = syncOrderExecutionState({
+      processFlow,
+      stageStatuses: nextStatuses,
+      orderStatus: nextOrderStatus,
+      nowIso: now,
+    });
+    order.stageStatuses = synced.stageStatuses;
+    order.processFlow = synced.processFlow;
+    order.stageKey = synced.stageKey;
+    order.activeStageKeys = synced.activeStageKeys;
+    order.status = nextOrderStatus;
+    order.stageStartedAt = synced.stageStartedAt;
+    order.stageCompletionDays = synced.stageCompletionDays;
     order.version = (order.version ?? 0) + 1;
     order.updatedAt = now;
     order.history = [
@@ -1236,11 +1384,138 @@ export const handlers = [
         action: body.data.mode === 'complete' ? 'stage_completed' : 'stage_draft_saved',
         summary:
           body.data.mode === 'complete'
-            ? `Completed ${stageDoc?.label ?? stageKey} stage for ${order.orderNo}`
-            : `Saved ${stageDoc?.label ?? stageKey} draft for ${order.orderNo}`,
+            ? `Completed ${flowStep.label} stage for ${order.orderNo}`
+            : `Saved ${flowStep.label} draft for ${order.orderNo}`,
         actorName: auth.actor.name,
         actorEmail: auth.actor.email,
         stageKey,
+        timestamp: now,
+      },
+    ];
+    const finalStage = mockState.stages.find((s) => s.key === order.stageKey);
+    return HttpResponse.json({
+      success: true,
+      data: mapMockOrderDetailDto(order, finalStage, perms),
+    });
+  }),
+
+  http.patch('/api/orders/:id/process-flow', async ({ params, request }) => {
+    const auth = requireAuth(PERMISSIONS.ORDERS_UPDATE);
+    if ('error' in auth) return auth.error;
+    const perms = getActorPermissions(auth.actor);
+    const parsed = UpdateOrderProcessFlowInputSchema.safeParse(
+      await request.json().catch(() => null),
+    );
+    if (!parsed.success) {
+      return fail(
+        400,
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Invalid process flow configuration.',
+      );
+    }
+
+    const order = mockState.orders.find((o) => o.id === String(params.id));
+    if (!order) return fail(404, 'NOT_FOUND', 'Order not found.');
+    if (auth.actor.plantScope !== 'All' && order.plant !== auth.actor.plantScope) {
+      return fail(403, 'FORBIDDEN', 'You cannot modify orders outside your assigned plant.');
+    }
+    if (order.status !== 'ACTIVE') {
+      return fail(409, 'CONFLICT', 'Only active orders can customize their process flow.');
+    }
+    if ((order.version ?? 0) !== parsed.data.version) {
+      return fail(
+        409,
+        'CONCURRENCY_CONFLICT',
+        'Order was updated by another user. Refresh and retry.',
+      );
+    }
+
+    const currentFlow = resolveMockOrderProcessFlow(order);
+    const currentStatuses = order.stageStatuses ?? {};
+    const nextKeys = new Set(parsed.data.processFlow.map((s) => s.stageKey.trim().toLowerCase()));
+
+    for (const step of currentFlow) {
+      if (nextKeys.has(step.stageKey)) continue;
+      if (currentStatuses[step.stageKey] === 'completed') {
+        return fail(
+          409,
+          'CONFLICT',
+          `Completed process "${step.label}" cannot be removed from this order.`,
+        );
+      }
+      const saved = order.stageData?.[step.stageKey];
+      if (saved && Object.keys(saved).length > 0) {
+        return fail(
+          409,
+          'CONFLICT',
+          `Process "${step.label}" already has saved data and cannot be removed.`,
+        );
+      }
+    }
+
+    const hydrated = hydrateMockOrderProcessFlow(parsed.data.processFlow, currentFlow);
+    if (!hydrated.ok) return hydrated.response;
+    const nextFlow = hydrated.steps;
+
+    const existingCompleted = currentFlow.filter(
+      (s) => currentStatuses[s.stageKey] === 'completed',
+    );
+    const nextCompleted = nextFlow.filter((s) => currentStatuses[s.stageKey] === 'completed');
+    if (
+      existingCompleted.length !== nextCompleted.length ||
+      !existingCompleted.every((step, i) => nextCompleted[i]?.stageKey === step.stageKey)
+    ) {
+      return fail(409, 'INVALID_STAGE_SEQUENCE', 'Completed process steps cannot be reordered.');
+    }
+    for (let i = 0; i < existingCompleted.length; i += 1) {
+      const before = existingCompleted[i]!;
+      const after = nextCompleted[i]!;
+      const wasGroupStart =
+        i === 0 || existingCompleted[i - 1]!.parallelGroupId !== before.parallelGroupId;
+      const isGroupStart =
+        i === 0 || nextCompleted[i - 1]!.parallelGroupId !== after.parallelGroupId;
+      if (
+        before.isParallel !== after.isParallel ||
+        (before.isParallel && wasGroupStart !== isGroupStart)
+      ) {
+        return fail(
+          409,
+          'INVALID_STAGE_SEQUENCE',
+          'Parallel pairing of completed steps cannot be changed.',
+        );
+      }
+    }
+
+    const preservedStatuses: Record<string, StageStatusValue> = {};
+    for (const step of nextFlow) {
+      preservedStatuses[step.stageKey] =
+        currentStatuses[step.stageKey] === 'completed' ? 'completed' : 'upcoming';
+    }
+    const now = new Date().toISOString();
+    const synced = syncOrderExecutionState({
+      processFlow: nextFlow,
+      stageStatuses: preservedStatuses,
+      orderStatus: order.status,
+      nowIso: now,
+    });
+
+    order.processFlow = synced.processFlow;
+    order.stageStatuses = synced.stageStatuses;
+    order.stageKey = synced.stageKey;
+    order.activeStageKeys = synced.activeStageKeys;
+    order.stageStartedAt = synced.stageStartedAt;
+    order.stageCompletionDays = synced.stageCompletionDays;
+    order.version = (order.version ?? 0) + 1;
+    order.updatedAt = now;
+    order.history = [
+      ...(order.history ?? []),
+      {
+        id: generateId('65h0'),
+        action: 'process_flow_updated',
+        summary: `Updated process flow (${synced.processFlow.length} steps) for ${order.orderNo}`,
+        actorName: auth.actor.name,
+        actorEmail: auth.actor.email,
+        stageKey: synced.stageKey,
         timestamp: now,
       },
     ];
@@ -1306,6 +1581,14 @@ export const handlers = [
     order.stageCompletionDays = parsed.data.stageCompletionDays;
     if (parsed.data.stageStartedAt) {
       order.stageStartedAt = parsed.data.stageStartedAt;
+    }
+    if (order.processFlow && order.processFlow.length > 0) {
+      order.processFlow = order.processFlow.map((step) =>
+        step.stageKey === order.stageKey ||
+        getActiveMockOrderStageKeys(order).includes(step.stageKey)
+          ? { ...step, targetDays: parsed.data.stageCompletionDays }
+          : step,
+      );
     }
 
     return HttpResponse.json({

@@ -1,4 +1,5 @@
 import {
+  DashboardSummaryDtoSchema,
   NextOrderNumberDtoSchema,
   ProductBrandDtoSchema,
   RecentOrderDtoSchema,
@@ -10,12 +11,16 @@ import mongoose from 'mongoose';
 import { createRequire } from 'node:module';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { GET as dashboardGet } from '../../app/api/dashboard/summary/route';
 import { POST as loginPost } from '../../app/api/auth/login/route';
 import { POST as stagesPost } from '../../app/api/stages/route';
+import { DELETE as stageDelete, PATCH as stagePatch } from '../../app/api/stages/[id]/route';
 import { GET as ordersGet, POST as ordersPost } from '../../app/api/orders/route';
 import { GET as nextOrderNoGet } from '../../app/api/orders/next-number/route';
 import { GET as orderGet, PATCH as orderPatch } from '../../app/api/orders/[id]/route';
 import { POST as orderCancelPost } from '../../app/api/orders/[id]/cancel/route';
+import { PATCH as orderProcessFlowPatch } from '../../app/api/orders/[id]/process-flow/route';
+import { PATCH as orderStageSlaPatch } from '../../app/api/orders/[id]/stage-sla/route';
 import { PATCH as orderStagePatch } from '../../app/api/orders/[id]/stages/[stageKey]/route';
 import { POST as orderCommentPost } from '../../app/api/orders/[id]/comments/route';
 import { GET as productsGet } from '../../app/api/products/route';
@@ -38,6 +43,10 @@ const productSlaMigration =
 const salesOrderMigration = require('../../migrations/20261215000003-sales-order-workflow.cjs') as {
   up: (db: mongoose.mongo.Db) => Promise<void>;
 };
+const processFlowMigration =
+  require('../../migrations/20261218000004-per-order-process-flow.cjs') as {
+    up: (db: mongoose.mongo.Db) => Promise<void>;
+  };
 
 const ORIGIN = 'http://127.0.0.1:5173';
 let replSet: MongoMemoryReplSet;
@@ -206,6 +215,7 @@ describe('Sales Orders CRUD, dynamic process forms, RBAC isolation, rate strippi
     await indexMigration.up(db);
     await productSlaMigration.up(db);
     await salesOrderMigration.up(db);
+    await processFlowMigration.up(db);
     await runSeed();
   });
 
@@ -812,5 +822,573 @@ describe('Sales Orders CRUD, dynamic process forms, RBAC isolation, rate strippi
         )
       ).status,
     ).toBe(403);
+  });
+
+  it('supports distinct per-order process flows, true parallel execution, active-order flow editing, and guards', async () => {
+    const admin = await loginAs('admin@sanolet.com', 'AdminPassword1!');
+    await setupDynamicProcesses(admin);
+    const qc = await loginAs('rajesh.mehta@sanolet.com', 'QcPassword1!');
+
+    // Give PPMC orders:update within Beta plant and create an order:update custom role for General
+    await RoleModel.updateOne(
+      { key: 'ppmc' },
+      { $addToSet: { permissions: { $each: ['orders:read', 'orders:create', 'orders:update'] } } },
+    );
+    await RoleModel.updateOne(
+      { key: 'qc' },
+      { $addToSet: { permissions: { $each: ['orders:create', 'orders:update'] } } },
+    );
+    invalidatePermissionCache();
+    const qcUpdater = await loginAs('rajesh.mehta@sanolet.com', 'QcPassword1!');
+    const ppmcUpdater = await loginAs('vikram.shah@sanolet.com', 'PpmcPassword1!');
+
+    const prodRes = await productsGet(
+      makeReq('http://127.0.0.1:3001/api/products?plant=General&productType=Tablet', {
+        auth: admin,
+      }),
+      emptyCtx,
+    );
+    const wellmet = z
+      .array(ProductBrandDtoSchema)
+      .parse(((await prodRes.json()) as { data: unknown }).data)[0]!;
+
+    // Order A: True Parallel Step 1 (intake_review 7d + quality_release 2d) -> Step 2 (final_dispatch)
+    const orderARes = await ordersPost(
+      makeReq('http://127.0.0.1:3001/api/orders', {
+        method: 'POST',
+        auth: admin,
+        body: {
+          plant: 'General',
+          productType: 'Tablet',
+          orderDate: '2026-12-15',
+          partyName: 'Parallel Pharma Co',
+          productId: wellmet.id,
+          qtyBox: 1000,
+          qtyStrip: 10000,
+          qtyNos: 100000,
+          shelfLifeMonths: 36,
+          processFlow: [
+            {
+              stageKey: 'intake_review',
+              isParallel: true,
+              parallelGroupId: 'grp-1',
+              targetDays: 7,
+            },
+            {
+              stageKey: 'quality_release',
+              isParallel: true,
+              parallelGroupId: 'grp-1',
+              targetDays: 2,
+            },
+            { stageKey: 'final_dispatch', isParallel: false, targetDays: null },
+          ],
+        },
+      }),
+      emptyCtx,
+    );
+    expect(orderARes.status).toBe(201);
+    const orderA = SalesOrderDetailDtoSchema.parse(
+      ((await orderARes.json()) as { data: unknown }).data,
+    );
+    expect(orderA.processFlow).toHaveLength(3);
+    expect(orderA.activeStageKeys).toEqual(['intake_review', 'quality_release']);
+    expect(orderA.stageStatuses.intake_review).toBe('in_progress');
+    expect(orderA.stageStatuses.quality_release).toBe('in_progress');
+    expect(orderA.stageStatuses.final_dispatch).toBe('upcoming');
+    // Tightest SLA between intake_review (7d) and quality_release (2d) is quality_release
+    expect(orderA.stageKey).toBe('quality_release');
+    expect(orderA.stageCompletionDays).toBe(2);
+
+    // Order B: Custom order skipping quality_release -> [intake_review -> final_dispatch] (orders:create role allowed!)
+    const orderBRes = await ordersPost(
+      makeReq('http://127.0.0.1:3001/api/orders', {
+        method: 'POST',
+        auth: qcUpdater,
+        body: {
+          plant: 'General',
+          productType: 'Tablet',
+          orderDate: '2026-12-15',
+          partyName: 'Direct Skip Exports',
+          productId: wellmet.id,
+          qtyBox: 500,
+          qtyStrip: 5000,
+          qtyNos: 50000,
+          shelfLifeMonths: 24,
+          processFlow: [
+            { stageKey: 'intake_review', isParallel: false, targetDays: 4 },
+            { stageKey: 'final_dispatch', isParallel: false, targetDays: null },
+          ],
+        },
+      }),
+      emptyCtx,
+    );
+    expect(orderBRes.status).toBe(201);
+    const orderB = SalesOrderDetailDtoSchema.parse(
+      ((await orderBRes.json()) as { data: unknown }).data,
+    );
+    expect(orderB.processFlow.map((s) => s.stageKey)).toEqual(['intake_review', 'final_dispatch']);
+    // QC role only has quality_release perms, which was excluded from Order B -> 0 accessible stages on Order B
+    expect(orderB.accessibleStageKeys).toEqual([]);
+
+    // Cannot update skipped quality_release on Order B (409)
+    expect(
+      (
+        await orderStagePatch(
+          makeReq(`http://127.0.0.1:3001/api/orders/${orderB.id}/stages/quality_release`, {
+            method: 'PATCH',
+            auth: admin,
+            body: { mode: 'draft', data: {} },
+          }),
+          { params: Promise.resolve({ id: orderB.id, stageKey: 'quality_release' }) },
+        )
+      ).status,
+    ).toBe(409);
+
+    // Stage list filter ?stage=intake_review includes BOTH Order A (parallel) and Order B
+    const filterIntakeRes = await ordersGet(
+      makeReq('http://127.0.0.1:3001/api/orders?stage=intake_review', { auth: admin }),
+      emptyCtx,
+    );
+    expect(filterIntakeRes.status).toBe(200);
+    const intakeOrders = z
+      .array(RecentOrderDtoSchema)
+      .parse(((await filterIntakeRes.json()) as { data: unknown }).data);
+    expect(intakeOrders.map((o) => o.id).sort()).toEqual([orderA.id, orderB.id].sort());
+
+    // Dashboard $facet aggregation unwinds activeStageKeys for parallel Order A + Order B
+    const dashParallelRes = await dashboardGet(
+      makeReq('http://127.0.0.1:3001/api/dashboard/summary?plant=General&stage=intake_review', {
+        auth: admin,
+      }),
+      emptyCtx,
+    );
+    expect(dashParallelRes.status).toBe(200);
+    const dashParallel = DashboardSummaryDtoSchema.parse(
+      ((await dashParallelRes.json()) as { data: unknown }).data,
+    );
+    expect(dashParallel.pipelineCounts.find((s) => s.key === 'intake_review')?.pendingCount).toBe(
+      2,
+    );
+    expect(dashParallel.pipelineCounts.find((s) => s.key === 'quality_release')?.pendingCount).toBe(
+      1,
+    );
+    expect(dashParallel.recentOrders).toHaveLength(2);
+
+    // Updating SLA days syncs custom step targetDays on order.processFlow
+    const slaSyncRes = await orderStageSlaPatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${orderB.id}/stage-sla`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { stageCompletionDays: 10 },
+      }),
+      { params: Promise.resolve({ id: orderB.id }) },
+    );
+    expect(slaSyncRes.status).toBe(200);
+    expect(
+      RecentOrderDtoSchema.parse(((await slaSyncRes.json()) as { data: unknown }).data)
+        .stageCompletionDays,
+    ).toBe(10);
+
+    // Reload Order B version after SLA bump doesn't change version (note updateStageSla kept version), fetch current B
+    const orderBAfterSla = SalesOrderDetailDtoSchema.parse(
+      (
+        (await (
+          await orderGet(
+            makeReq(`http://127.0.0.1:3001/api/orders/${orderB.id}`, { auth: admin }),
+            {
+              params: Promise.resolve({ id: orderB.id }),
+            },
+          )
+        ).json()) as { data: unknown }
+      ).data,
+    );
+    expect(orderBAfterSla.processFlow.find((s) => s.stageKey === 'intake_review')?.targetDays).toBe(
+      10,
+    );
+
+    // Completing quality_release on Order A does NOT advance to final_dispatch while intake_review is pending!
+    const afterQcCompleteRes = await orderStagePatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${orderA.id}/stages/quality_release`, {
+        method: 'PATCH',
+        auth: qc,
+        body: { mode: 'complete', data: { receive_date: '2026-12-16', qc_note: 'Done' } },
+      }),
+      { params: Promise.resolve({ id: orderA.id, stageKey: 'quality_release' }) },
+    );
+    expect(afterQcCompleteRes.status).toBe(200);
+    const afterQcComplete = SalesOrderDetailDtoSchema.parse(
+      ((await afterQcCompleteRes.json()) as { data: unknown }).data,
+    );
+    expect(afterQcComplete.stageStatuses.quality_release).toBe('completed');
+    expect(afterQcComplete.stageStatuses.intake_review).toBe('in_progress');
+    expect(afterQcComplete.stageStatuses.final_dispatch).toBe('upcoming');
+    expect(afterQcComplete.activeStageKeys).toEqual(['intake_review']);
+
+    // Completing intake_review NOW advances Step 1 -> Step 2 (final_dispatch)!
+    const afterIntakeCompleteRes = await orderStagePatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${orderA.id}/stages/intake_review`, {
+        method: 'PATCH',
+        auth: admin,
+        body: {
+          mode: 'complete',
+          data: {
+            reviewer: 'Arvind',
+            batch_kg: 100,
+            decision: 'Approve',
+            docs: ['COA'],
+            review_date: '2026-12-16',
+            urgent: false,
+          },
+        },
+      }),
+      { params: Promise.resolve({ id: orderA.id, stageKey: 'intake_review' }) },
+    );
+    expect(afterIntakeCompleteRes.status).toBe(200);
+    const afterBoth = SalesOrderDetailDtoSchema.parse(
+      ((await afterIntakeCompleteRes.json()) as { data: unknown }).data,
+    );
+    expect(afterBoth.activeStageKeys).toEqual(['final_dispatch']);
+    expect(afterBoth.stageStatuses.final_dispatch).toBe('in_progress');
+
+    // Cross-plant PPMC cannot edit Order B's process flow (403 IDOR)
+    expect(
+      (
+        await orderProcessFlowPatch(
+          makeReq(`http://127.0.0.1:3001/api/orders/${orderB.id}/process-flow`, {
+            method: 'PATCH',
+            auth: ppmcUpdater,
+            body: {
+              processFlow: [{ stageKey: 'intake_review', isParallel: false }],
+              version: orderB.version,
+            },
+          }),
+          { params: Promise.resolve({ id: orderB.id }) },
+        )
+      ).status,
+    ).toBe(403);
+
+    // Order A has completed intake_review & quality_release -> cannot remove completed stage (409)
+    expect(
+      (
+        await orderProcessFlowPatch(
+          makeReq(`http://127.0.0.1:3001/api/orders/${orderA.id}/process-flow`, {
+            method: 'PATCH',
+            auth: admin,
+            body: {
+              processFlow: [{ stageKey: 'final_dispatch', isParallel: false }],
+              version: afterBoth.version,
+            },
+          }),
+          { params: Promise.resolve({ id: orderA.id }) },
+        )
+      ).status,
+    ).toBe(409);
+
+    // Order B has untouched intake_review -> qcUpdater (orders:update) CAN swap in quality_release instead and adjust SLA
+    const editOrderBFlowRes = await orderProcessFlowPatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${orderB.id}/process-flow`, {
+        method: 'PATCH',
+        auth: qcUpdater,
+        body: {
+          processFlow: [
+            { stageKey: 'quality_release', isParallel: false, targetDays: 9 },
+            { stageKey: 'final_dispatch', isParallel: false, targetDays: null },
+          ],
+          version: orderB.version,
+        },
+      }),
+      { params: Promise.resolve({ id: orderB.id }) },
+    );
+    expect(editOrderBFlowRes.status).toBe(200);
+    const editedB = SalesOrderDetailDtoSchema.parse(
+      ((await editOrderBFlowRes.json()) as { data: unknown }).data,
+    );
+    expect(editedB.processFlow.map((s) => s.stageKey)).toEqual([
+      'quality_release',
+      'final_dispatch',
+    ]);
+    expect(editedB.activeStageKeys).toEqual(['quality_release']);
+    expect(editedB.stageCompletionDays).toBe(9);
+    expect(editedB.accessibleStageKeys).toEqual(['quality_release']);
+
+    // Stale version on process flow edit rejected (409)
+    expect(
+      (
+        await orderProcessFlowPatch(
+          makeReq(`http://127.0.0.1:3001/api/orders/${orderB.id}/process-flow`, {
+            method: 'PATCH',
+            auth: admin,
+            body: {
+              processFlow: [{ stageKey: 'quality_release', isParallel: false }],
+              version: 0,
+            },
+          }),
+          { params: Promise.resolve({ id: orderB.id }) },
+        )
+      ).status,
+    ).toBe(409);
+
+    // Saving draft on quality_release protects it from accidental removal
+    await orderStagePatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${orderB.id}/stages/quality_release`, {
+        method: 'PATCH',
+        auth: qcUpdater,
+        body: { mode: 'draft', data: { qc_note: 'Started' } },
+      }),
+      { params: Promise.resolve({ id: orderB.id, stageKey: 'quality_release' }) },
+    );
+    const latestB = SalesOrderDetailDtoSchema.parse(
+      (
+        (await (
+          await orderGet(
+            makeReq(`http://127.0.0.1:3001/api/orders/${orderB.id}`, { auth: admin }),
+            {
+              params: Promise.resolve({ id: orderB.id }),
+            },
+          )
+        ).json()) as { data: unknown }
+      ).data,
+    );
+    expect(
+      (
+        await orderProcessFlowPatch(
+          makeReq(`http://127.0.0.1:3001/api/orders/${orderB.id}/process-flow`, {
+            method: 'PATCH',
+            auth: admin,
+            body: {
+              processFlow: [{ stageKey: 'final_dispatch', isParallel: false }],
+              version: latestB.version,
+            },
+          }),
+          { params: Promise.resolve({ id: orderB.id }) },
+        )
+      ).status,
+    ).toBe(409);
+
+    // Create validation guards on custom processFlow: empty when global exists (400), terminal before non-terminal (400), unknown (404), archived (409)
+    expect(
+      (
+        await ordersPost(
+          makeReq('http://127.0.0.1:3001/api/orders', {
+            method: 'POST',
+            auth: admin,
+            body: {
+              plant: 'General',
+              productType: 'Tablet',
+              orderDate: '2026-12-15',
+              partyName: 'Empty Flow Check',
+              productId: wellmet.id,
+              qtyBox: 100,
+              qtyStrip: 1000,
+              qtyNos: 10000,
+              shelfLifeMonths: 24,
+              processFlow: [],
+            },
+          }),
+          emptyCtx,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await ordersPost(
+          makeReq('http://127.0.0.1:3001/api/orders', {
+            method: 'POST',
+            auth: admin,
+            body: {
+              plant: 'General',
+              productType: 'Tablet',
+              orderDate: '2026-12-15',
+              partyName: 'Terminal Order Check',
+              productId: wellmet.id,
+              qtyBox: 100,
+              qtyStrip: 1000,
+              qtyNos: 10000,
+              shelfLifeMonths: 24,
+              processFlow: [
+                { stageKey: 'final_dispatch', isParallel: false },
+                { stageKey: 'intake_review', isParallel: false },
+              ],
+            },
+          }),
+          emptyCtx,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await ordersPost(
+          makeReq('http://127.0.0.1:3001/api/orders', {
+            method: 'POST',
+            auth: admin,
+            body: {
+              plant: 'General',
+              productType: 'Tablet',
+              orderDate: '2026-12-15',
+              partyName: 'Missing Stage Check',
+              productId: wellmet.id,
+              qtyBox: 100,
+              qtyStrip: 1000,
+              qtyNos: 10000,
+              shelfLifeMonths: 24,
+              processFlow: [{ stageKey: 'no_such_step', isParallel: false }],
+            },
+          }),
+          emptyCtx,
+        )
+      ).status,
+    ).toBe(404);
+
+    // Moving a completed stage behind an incomplete stage returns 409; missing order returns 404
+    const completeIntakeB = await orderStagePatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${orderB.id}/stages/quality_release`, {
+        method: 'PATCH',
+        auth: qcUpdater,
+        body: { mode: 'complete', data: { receive_date: '2026-12-17' } },
+      }),
+      { params: Promise.resolve({ id: orderB.id, stageKey: 'quality_release' }) },
+    );
+    expect(completeIntakeB.status).toBe(200);
+    const completedStepB = SalesOrderDetailDtoSchema.parse(
+      ((await completeIntakeB.json()) as { data: unknown }).data,
+    );
+    expect(
+      (
+        await orderProcessFlowPatch(
+          makeReq(`http://127.0.0.1:3001/api/orders/${orderB.id}/process-flow`, {
+            method: 'PATCH',
+            auth: admin,
+            body: {
+              processFlow: [
+                { stageKey: 'intake_review', isParallel: false },
+                { stageKey: 'quality_release', isParallel: false },
+                { stageKey: 'final_dispatch', isParallel: false },
+              ],
+              version: completedStepB.version,
+            },
+          }),
+          { params: Promise.resolve({ id: orderB.id }) },
+        )
+      ).status,
+    ).toBe(409);
+
+    // Pairing an already completed stage with an incomplete stage at the same sequence also returns 409
+    expect(
+      (
+        await orderProcessFlowPatch(
+          makeReq(`http://127.0.0.1:3001/api/orders/${orderB.id}/process-flow`, {
+            method: 'PATCH',
+            auth: admin,
+            body: {
+              processFlow: [
+                { stageKey: 'quality_release', isParallel: true, parallelGroupId: 'bad-pair' },
+                { stageKey: 'intake_review', isParallel: true, parallelGroupId: 'bad-pair' },
+                { stageKey: 'final_dispatch', isParallel: false },
+              ],
+              version: completedStepB.version,
+            },
+          }),
+          { params: Promise.resolve({ id: orderB.id }) },
+        )
+      ).status,
+    ).toBe(409);
+
+    expect(
+      (
+        await orderProcessFlowPatch(
+          makeReq('http://127.0.0.1:3001/api/orders/507f1f77bcf86cd799439099/process-flow', {
+            method: 'PATCH',
+            auth: admin,
+            body: {
+              processFlow: [{ stageKey: 'intake_review', isParallel: false }],
+              version: 0,
+            },
+          }),
+          { params: Promise.resolve({ id: '507f1f77bcf86cd799439099' }) },
+        )
+      ).status,
+    ).toBe(404);
+
+    // Archiving a global process blocks creating new orders with it (409) & referencing upcoming stage blocks delete (409 STAGE_IN_USE)
+    const allStagesList = completedStepB.processFlow;
+    expect(allStagesList.length).toBeGreaterThan(0);
+    const stagesBeforeArch = await import('../../app/api/stages/route').then((m) =>
+      m.GET(makeReq('http://127.0.0.1:3001/api/stages', { auth: admin }), emptyCtx),
+    );
+    const stageDtos = z
+      .array(StageDefinitionDtoSchema)
+      .parse(((await stagesBeforeArch.json()) as { data: unknown }).data);
+    const intakeGlobal = stageDtos.find((s) => s.key === 'intake_review')!;
+    const dispatchGlobal = stageDtos.find((s) => s.key === 'final_dispatch')!;
+
+    // Dispatched stage referenced inside Order B's upcoming processFlow -> hard delete blocked (409 STAGE_IN_USE)
+    expect(
+      (
+        await stageDelete(
+          makeReq(`http://127.0.0.1:3001/api/stages/${dispatchGlobal.id}`, {
+            method: 'DELETE',
+            auth: admin,
+          }),
+          { params: Promise.resolve({ id: dispatchGlobal.id }) },
+        )
+      ).status,
+    ).toBe(409);
+
+    await stagePatch(
+      makeReq(`http://127.0.0.1:3001/api/stages/${intakeGlobal.id}`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { isActive: false, version: intakeGlobal.version },
+      }),
+      { params: Promise.resolve({ id: intakeGlobal.id }) },
+    );
+    expect(
+      (
+        await ordersPost(
+          makeReq('http://127.0.0.1:3001/api/orders', {
+            method: 'POST',
+            auth: admin,
+            body: {
+              plant: 'General',
+              productType: 'Tablet',
+              orderDate: '2026-12-15',
+              partyName: 'Archived Stage Check',
+              productId: wellmet.id,
+              qtyBox: 100,
+              qtyStrip: 1000,
+              qtyNos: 10000,
+              shelfLifeMonths: 24,
+              processFlow: [{ stageKey: 'intake_review', isParallel: false }],
+            },
+          }),
+          emptyCtx,
+        )
+      ).status,
+    ).toBe(409);
+
+    // Dispatched order blocks process flow edits (409)
+    await orderStagePatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${orderA.id}/stages/final_dispatch`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { mode: 'complete', data: { lr_no: 'LR-100' } },
+      }),
+      { params: Promise.resolve({ id: orderA.id, stageKey: 'final_dispatch' }) },
+    );
+    expect(
+      (
+        await orderProcessFlowPatch(
+          makeReq(`http://127.0.0.1:3001/api/orders/${orderA.id}/process-flow`, {
+            method: 'PATCH',
+            auth: admin,
+            body: {
+              processFlow: [{ stageKey: 'final_dispatch', isParallel: false }],
+              version: afterBoth.version + 1,
+            },
+          }),
+          { params: Promise.resolve({ id: orderA.id }) },
+        )
+      ).status,
+    ).toBe(409);
   });
 });

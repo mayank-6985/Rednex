@@ -4,23 +4,45 @@ import {
   type OrderCommentDto,
   type OrderHistoryAction,
   type OrderHistoryEntryDto,
+  type OrderProcessStepDto,
   type OrderStatus,
   type Plant,
+  type ProcessFieldDefinition,
   type ProductType,
   type QaStatus,
   type RecentOrderDto,
   type SalesOrderDetailDto,
   type ShelfLifeMonths,
+  type StageColorToken,
   type StageStatusValue,
+  buildDefaultOrderProcessFlow,
   computeStageSlaStatus,
   formatOrderQtyDisplay,
   getProcessReadPermission,
   getProcessUpdatePermission,
   hasPermission,
+  normalizeOrderProcessSteps,
   PERMISSIONS,
 } from '@sanolet/contracts';
 import mongoose, { type FilterQuery, type Model, Schema, type Types } from 'mongoose';
-import { type StageDefinitionDoc } from './stage.repository';
+import { sanitizePackagingOptions } from './product.repository';
+import { ProcessFieldSubSchema, type StageDefinitionDoc, toStageDto } from './stage.repository';
+
+export interface OrderProcessStepDoc {
+  stageKey: string;
+  label: string;
+  description: string;
+  sequence: number;
+  displayOrder: number;
+  isParallel: boolean;
+  parallelGroupId: string | null;
+  isTerminal: boolean;
+  colorToken: StageColorToken;
+  targetDays: number | null;
+  fields: ProcessFieldDefinition[];
+  startedAt: Date | null;
+  completedAt: Date | null;
+}
 
 export interface OrderHistoryDoc {
   _id: Types.ObjectId;
@@ -63,11 +85,13 @@ export interface OrderDoc {
   remarks?: string | null;
   cancelReason?: string | null;
   stageKey: string;
+  activeStageKeys?: string[];
   status: OrderStatus;
   qaStatus: QaStatus;
   orderDate: Date;
   stageStartedAt: Date;
   stageCompletionDays: number | null;
+  processFlow?: OrderProcessStepDoc[];
   stageStatuses?: Record<string, StageStatusValue>;
   stageData?: Record<string, Record<string, unknown>>;
   history?: OrderHistoryDoc[];
@@ -76,6 +100,25 @@ export interface OrderDoc {
   createdAt?: Date;
   updatedAt?: Date;
 }
+
+const OrderProcessStepSubSchema = new Schema<OrderProcessStepDoc>(
+  {
+    stageKey: { type: String, required: true, trim: true, lowercase: true },
+    label: { type: String, required: true, trim: true },
+    description: { type: String, default: '', trim: true },
+    sequence: { type: Number, required: true },
+    displayOrder: { type: Number, required: true },
+    isParallel: { type: Boolean, default: false },
+    parallelGroupId: { type: String, default: null },
+    isTerminal: { type: Boolean, default: false },
+    colorToken: { type: String, required: true },
+    targetDays: { type: Number, default: null },
+    fields: { type: [ProcessFieldSubSchema], default: [] },
+    startedAt: { type: Date, default: null },
+    completedAt: { type: Date, default: null },
+  },
+  { _id: false },
+);
 
 const OrderHistorySubSchema = new Schema<OrderHistoryDoc>(
   {
@@ -86,6 +129,7 @@ const OrderHistorySubSchema = new Schema<OrderHistoryDoc>(
         'order_updated',
         'order_cancelled',
         'order_sla_updated',
+        'process_flow_updated',
         'stage_draft_saved',
         'stage_completed',
         'comment_added',
@@ -138,6 +182,7 @@ const OrderSchema = new Schema<OrderDoc>(
     remarks: { type: String, default: null },
     cancelReason: { type: String, default: null },
     stageKey: { type: String, required: true, trim: true, lowercase: true },
+    activeStageKeys: { type: [String], default: undefined },
     status: { type: String, enum: ['ACTIVE', 'DISPATCHED', 'CANCELLED'], required: true },
     qaStatus: {
       type: String,
@@ -147,6 +192,7 @@ const OrderSchema = new Schema<OrderDoc>(
     orderDate: { type: Date, required: true },
     stageStartedAt: { type: Date, required: true, default: () => new Date() },
     stageCompletionDays: { type: Number, default: null },
+    processFlow: { type: [OrderProcessStepSubSchema], default: undefined },
     stageStatuses: { type: Schema.Types.Mixed, default: {} },
     stageData: { type: Schema.Types.Mixed, default: {} },
     history: { type: [OrderHistorySubSchema], default: [] },
@@ -165,32 +211,137 @@ export interface DashboardFacetResult {
   stageCounts: Array<{ _id: string; count: number }>;
   activeSlaRows: Array<{
     stageKey: string;
+    activeStageKeys?: string[];
     stageStartedAt?: Date;
     stageCompletionDays?: number | null;
+    processFlow?: OrderProcessStepDoc[];
   }>;
   recentOrders: OrderDoc[];
 }
 
+export function resolveOrderProcessFlow(
+  order: Pick<OrderDoc, 'stageKey' | 'processFlow'>,
+  allStages: readonly StageDefinitionDoc[],
+): OrderProcessStepDto[] {
+  const globalByKey = new Map(allStages.map((s) => [s.key, s]));
+  if (order.processFlow && order.processFlow.length > 0) {
+    const mapped = [...order.processFlow]
+      .sort((a, b) => a.displayOrder - b.displayOrder || a.sequence - b.sequence)
+      .map((step) => {
+        const globalDoc = globalByKey.get(step.stageKey);
+        return {
+          stageKey: step.stageKey,
+          label: step.label,
+          description: step.description ?? '',
+          sequence: step.sequence,
+          displayOrder: step.displayOrder,
+          isParallel: Boolean(step.isParallel),
+          parallelGroupId: step.parallelGroupId ?? null,
+          isTerminal: Boolean(step.isTerminal),
+          isActive: globalDoc ? globalDoc.isActive : true,
+          colorToken: step.colorToken,
+          targetDays: step.targetDays ?? null,
+          fields: (step.fields ?? []).map((field) => ({
+            key: field.key,
+            label: field.label,
+            type: field.type,
+            required: Boolean(field.required),
+            ...(field.placeholder ? { placeholder: field.placeholder } : {}),
+            ...(field.helpText ? { helpText: field.helpText } : {}),
+            options: [...(field.options ?? [])],
+          })),
+          startedAt: step.startedAt ? new Date(step.startedAt).toISOString() : null,
+          completedAt: step.completedAt ? new Date(step.completedAt).toISOString() : null,
+        };
+      });
+    return normalizeOrderProcessSteps(mapped);
+  }
+  if (order.stageKey === 'unassigned') {
+    return [];
+  }
+  return buildDefaultOrderProcessFlow(allStages.map((doc) => toStageDto(doc)));
+}
+
+export function toOrderProcessStepDocs(
+  steps: readonly OrderProcessStepDto[],
+): OrderProcessStepDoc[] {
+  return steps.map((step) => ({
+    stageKey: step.stageKey,
+    label: step.label,
+    description: step.description ?? '',
+    sequence: step.sequence,
+    displayOrder: step.displayOrder,
+    isParallel: step.isParallel,
+    parallelGroupId: step.parallelGroupId ?? null,
+    isTerminal: step.isTerminal,
+    colorToken: step.colorToken,
+    targetDays: step.isTerminal ? null : (step.targetDays ?? null),
+    fields: step.fields ?? [],
+    startedAt: step.startedAt ? new Date(step.startedAt) : null,
+    completedAt: step.completedAt ? new Date(step.completedAt) : null,
+  }));
+}
+
+type StageSummaryLookup =
+  | Pick<StageDefinitionDoc, 'key' | 'label' | 'colorToken' | 'targetDays'>
+  | ReadonlyMap<string, Pick<StageDefinitionDoc, 'key' | 'label' | 'colorToken' | 'targetDays'>>;
+
+function lookupStageMeta(
+  order: Pick<OrderDoc, 'processFlow'>,
+  stageLookup: StageSummaryLookup | undefined,
+  stageKey: string,
+): Pick<StageDefinitionDoc, 'key' | 'label' | 'colorToken' | 'targetDays'> | undefined {
+  const flowStep = order.processFlow?.find((s) => s.stageKey === stageKey);
+  if (flowStep) {
+    return {
+      key: flowStep.stageKey,
+      label: flowStep.label,
+      colorToken: flowStep.colorToken,
+      targetDays: flowStep.targetDays,
+    };
+  }
+  if (!stageLookup) return undefined;
+  if ('get' in stageLookup) {
+    return stageLookup.get(stageKey);
+  }
+  return stageLookup.key === stageKey ? stageLookup : undefined;
+}
+
 export function mapOrderDocToDto(
   order: OrderDoc,
-  stage?: Pick<StageDefinitionDoc, 'key' | 'label' | 'colorToken' | 'targetDays'>,
+  stageLookup?: StageSummaryLookup,
 ): RecentOrderDto {
+  const activeKeys =
+    order.status === 'ACTIVE' && order.stageKey !== 'unassigned'
+      ? Array.from(
+          new Set(
+            order.activeStageKeys && order.activeStageKeys.length > 0
+              ? order.activeStageKeys
+              : [order.stageKey],
+          ),
+        )
+      : [];
+
+  const primaryStage = lookupStageMeta(order, stageLookup, order.stageKey);
   const badges: OrderBadgeDto[] = [];
   if (order.status === 'CANCELLED') {
     badges.push({ label: 'Cancelled', tone: 'danger' });
   } else if (order.status === 'DISPATCHED') {
-    badges.push({ label: stage?.label ?? 'Dispatched', tone: 'success' });
+    badges.push({ label: primaryStage?.label ?? 'Dispatched', tone: 'success' });
   } else if (order.stageKey === 'unassigned') {
     badges.push({ label: 'No Process Assigned', tone: 'neutral' });
   } else {
-    badges.push({ label: stage?.label ?? order.stageKey, tone: 'primary' });
+    for (const activeKey of activeKeys) {
+      const meta = lookupStageMeta(order, stageLookup, activeKey);
+      badges.push({ label: meta?.label ?? activeKey, tone: 'primary' });
+    }
   }
   if (order.qaStatus === 'PENDING' && order.status !== 'CANCELLED') {
     badges.push({ label: 'QA Pending', tone: 'warning' });
   }
 
   const startedAt = order.stageStartedAt ?? order.orderDate;
-  const effectiveDays = order.stageCompletionDays ?? stage?.targetDays ?? null;
+  const effectiveDays = order.stageCompletionDays ?? primaryStage?.targetDays ?? null;
   const sla = computeStageSlaStatus(startedAt, effectiveDays, order.status);
   const qtyDisplay =
     order.qtyNos && order.qtyNos > 0
@@ -219,8 +370,10 @@ export function mapOrderDocToDto(
         ? 'Cancelled'
         : order.stageKey === 'unassigned'
           ? 'Unassigned'
-          : (stage?.label ?? order.stageKey),
-    stageColorToken: stage?.colorToken ?? 'slate',
+          : (primaryStage?.label ?? order.stageKey),
+    stageColorToken: primaryStage?.colorToken ?? 'slate',
+    activeStageKeys: activeKeys,
+    ...(order.processFlow ? { processStepCount: order.processFlow.length } : {}),
     status: order.status,
     qaStatus: order.qaStatus,
     orderDate: order.orderDate.toISOString().slice(0, 10),
@@ -238,16 +391,20 @@ export function mapOrderDocToDto(
 /**
  * Maps an OrderDoc to SalesOrderDetailDto with strict server-side redaction:
  * - `rate` & `amount` are stripped unless actor holds `orders:rate:read` (or `*`).
- * - `stageData` contains ONLY dynamic processes the actor is authorized to read/update.
+ * - `stageData` contains ONLY dynamic processes in this order's flow that the actor is authorized to read/update.
  */
 export function mapOrderDocToDetailDto(
   order: OrderDoc,
   stage: Pick<StageDefinitionDoc, 'key' | 'label' | 'colorToken' | 'targetDays'> | undefined,
   actorPermissions: ReadonlySet<string>,
-  allStages: readonly Pick<StageDefinitionDoc, 'key' | 'isActive' | 'displayOrder'>[] = [],
+  allStages: readonly StageDefinitionDoc[] = [],
 ): SalesOrderDetailDto {
-  const base = mapOrderDocToDto(order, stage);
+  const stageLookup = allStages.length > 0 ? new Map(allStages.map((s) => [s.key, s])) : stage;
+  const base = mapOrderDocToDto(order, stageLookup);
   const canViewRates = hasPermission(actorPermissions, PERMISSIONS.ORDERS_RATE_READ);
+
+  const processFlow = resolveOrderProcessFlow(order, allStages);
+  const globalByKey = new Map(allStages.map((s) => [s.key, s]));
 
   const accessibleStageKeys: string[] = [];
   const editableStageKeys: string[] = [];
@@ -256,22 +413,16 @@ export function mapOrderDocToDetailDto(
   const rawStatuses = order.stageStatuses ?? {};
   const normalizedStatuses: Record<string, StageStatusValue> = {};
 
-  const orderedStageKeys = [...allStages]
-    .sort((a, b) => a.displayOrder - b.displayOrder)
-    .map((s) => s.key);
-  const stageKeySet = new Set(orderedStageKeys);
-  const activeStageKeySet = new Set(allStages.filter((s) => s.isActive).map((s) => s.key));
+  const flowKeys = processFlow.map((s) => s.stageKey);
+  const flowKeySet = new Set(flowKeys);
+  const activeStepSet = new Set(processFlow.filter((s) => s.isActive).map((s) => s.stageKey));
+  const activeOrderStageSet = new Set(base.activeStageKeys);
 
-  // Include historical keys persisted on the order even if a process was archived later.
+  // Include historical keys persisted in stageData (e.g., draft/completed before flow edit) without adding unrequested global steps.
+  const orderedStageKeys = [...flowKeys];
   for (const key of Object.keys(rawStageData)) {
-    if (!stageKeySet.has(key)) {
-      stageKeySet.add(key);
-      orderedStageKeys.push(key);
-    }
-  }
-  for (const key of Object.keys(rawStatuses)) {
-    if (!stageKeySet.has(key)) {
-      stageKeySet.add(key);
+    if (!flowKeySet.has(key) && rawStageData[key] && Object.keys(rawStageData[key]).length > 0) {
+      flowKeySet.add(key);
       orderedStageKeys.push(key);
     }
   }
@@ -281,12 +432,13 @@ export function mapOrderDocToDetailDto(
     const updatePerm = getProcessUpdatePermission(key);
     const canRead = hasPermission(actorPermissions, readPerm);
     const canUpdate = hasPermission(actorPermissions, updatePerm);
+    const globalActive = globalByKey.has(key) ? Boolean(globalByKey.get(key)!.isActive) : true;
     if (canRead || canUpdate) {
       accessibleStageKeys.push(key);
       filteredStageData[key] =
         rawStageData[key] && typeof rawStageData[key] === 'object' ? rawStageData[key] : {};
     }
-    if (canUpdate && activeStageKeySet.has(key)) {
+    if (canUpdate && activeStepSet.has(key) && globalActive) {
       editableStageKeys.push(key);
     }
 
@@ -295,7 +447,7 @@ export function mapOrderDocToDetailDto(
       normalizedStatuses[key] = val;
     } else if (order.status === 'DISPATCHED') {
       normalizedStatuses[key] = 'completed';
-    } else if (order.stageKey === key && order.status === 'ACTIVE') {
+    } else if (activeOrderStageSet.has(key) && order.status === 'ACTIVE') {
       normalizedStatuses[key] = 'in_progress';
     } else {
       normalizedStatuses[key] = 'upcoming';
@@ -330,10 +482,17 @@ export function mapOrderDocToDetailDto(
     : order.orderDate.toISOString();
   const updatedIso = order.updatedAt ? new Date(order.updatedAt).toISOString() : createdIso;
 
+  const sanitizedBrandSnapshot = order.brandSnapshot
+    ? {
+        ...order.brandSnapshot,
+        packagingOptions: sanitizePackagingOptions(order.brandSnapshot.packagingOptions),
+      }
+    : null;
+
   return {
     ...base,
     productId: order.productId ? order.productId.toHexString() : null,
-    brandSnapshot: order.brandSnapshot ?? null,
+    brandSnapshot: sanitizedBrandSnapshot,
     printedFoilKg: order.printedFoilKg ?? null,
     baseFoilKg: order.baseFoilKg ?? null,
     shelfLifeMonths: order.shelfLifeMonths ?? order.brandSnapshot?.shelfLifeMonths ?? null,
@@ -345,6 +504,7 @@ export function mapOrderDocToDetailDto(
     cancelReason: order.cancelReason ?? null,
     version: order.version ?? 0,
     canViewRates,
+    processFlow,
     accessibleStageKeys,
     editableStageKeys,
     stageStatuses: normalizedStatuses,
@@ -379,11 +539,36 @@ export const orderRepository = {
           ],
           stageCounts: [
             { $match: { status: { $ne: 'CANCELLED' } } },
-            { $group: { _id: '$stageKey', count: { $sum: 1 } } },
+            {
+              $project: {
+                keys: {
+                  $cond: [
+                    {
+                      $and: [
+                        { $eq: ['$status', 'ACTIVE'] },
+                        { $gt: [{ $size: { $ifNull: ['$activeStageKeys', []] } }, 0] },
+                      ],
+                    },
+                    '$activeStageKeys',
+                    ['$stageKey'],
+                  ],
+                },
+              },
+            },
+            { $unwind: '$keys' },
+            { $group: { _id: '$keys', count: { $sum: 1 } } },
           ],
           activeSlaRows: [
             { $match: { status: 'ACTIVE' } },
-            { $project: { stageKey: 1, stageStartedAt: 1, stageCompletionDays: 1 } },
+            {
+              $project: {
+                stageKey: 1,
+                activeStageKeys: 1,
+                stageStartedAt: 1,
+                stageCompletionDays: 1,
+                processFlow: 1,
+              },
+            },
           ],
           recentOrders: [
             { $match: recentMatch },
@@ -410,6 +595,8 @@ export const orderRepository = {
       {
         $or: [
           { stageKey: key },
+          { activeStageKeys: key },
+          { 'processFlow.stageKey': key },
           { [`stageStatuses.${key}`]: { $in: ['in_progress', 'completed'] } },
           { [`stageData.${key}`]: { $exists: true, $ne: {} } },
         ],
@@ -517,15 +704,23 @@ export const orderRepository = {
     params: {
       stageCompletionDays: number;
       stageStartedAt?: Date;
+      processFlow?: OrderProcessStepDoc[];
       historyEntry?: Omit<OrderHistoryDoc, '_id'>;
     },
     session: mongoose.ClientSession,
   ) {
-    const setFields: { stageCompletionDays: number; stageStartedAt?: Date } = {
+    const setFields: {
+      stageCompletionDays: number;
+      stageStartedAt?: Date;
+      processFlow?: OrderProcessStepDoc[];
+    } = {
       stageCompletionDays: params.stageCompletionDays,
     };
     if (params.stageStartedAt) {
       setFields.stageStartedAt = params.stageStartedAt;
+    }
+    if (params.processFlow) {
+      setFields.processFlow = params.processFlow;
     }
     const update: Record<string, unknown> = { $set: setFields };
     if (params.historyEntry) {

@@ -6,6 +6,7 @@ import {
   ProductLookupsDtoSchema,
   RecentOrderDtoSchema,
   RoleDtoSchema,
+  SalesOrderDetailDtoSchema,
   StageDefinitionDtoSchema,
   UserDtoSchema,
 } from '@sanolet/contracts';
@@ -21,6 +22,7 @@ import { GET as meGet } from '../../app/api/auth/me/route';
 import { POST as changePasswordPost } from '../../app/api/auth/change-password/route';
 import { GET as dashboardGet } from '../../app/api/dashboard/summary/route';
 import { GET as ordersGet } from '../../app/api/orders/route';
+import { GET as orderGet } from '../../app/api/orders/[id]/route';
 import { PATCH as orderSlaPatch } from '../../app/api/orders/[id]/stage-sla/route';
 import { GET as productLookupsGet } from '../../app/api/products/lookups/route';
 import { GET as productsGet, POST as productsPost } from '../../app/api/products/route';
@@ -55,6 +57,10 @@ const indexMigration = require('../../migrations/20261214000001-create-indexes.c
 };
 const productSlaMigration =
   require('../../migrations/20261215000002-product-master-and-order-sla.cjs') as {
+    up: (db: mongoose.mongo.Db) => Promise<void>;
+  };
+const processFlowMigration =
+  require('../../migrations/20261218000004-per-order-process-flow.cjs') as {
     up: (db: mongoose.mongo.Db) => Promise<void>;
   };
 
@@ -317,6 +323,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     await connectToDatabase();
     await indexMigration.up(mongoose.connection.db!);
     await productSlaMigration.up(mongoose.connection.db!);
+    await processFlowMigration.up(mongoose.connection.db!);
   });
 
   afterAll(async () => {
@@ -1133,6 +1140,16 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
       emptyCtx,
     );
     expect(((await badRoleFilter.json()) as { meta: { total: number } }).meta.total).toBe(0);
+
+    const missingStatusUser = await userStatusPatch(
+      makeReq('http://127.0.0.1:3001/api/users/507f1f77bcf86cd799439011/status', {
+        method: 'PATCH',
+        auth: admin,
+        body: { status: 'inactive' },
+      }),
+      { params: Promise.resolve({ id: '507f1f77bcf86cd799439011' }) },
+    );
+    expect(missingStatusUser.status).toBe(404);
   });
 
   it('manages custom roles, blocks privilege escalation, protects Admin system role, and invalidates permission cache', async () => {
@@ -1218,7 +1235,13 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
         body: {
           name: 'Delegated Manager',
           description: 'Subset permissions',
-          permissions: ['roles:manage', 'roles:read', 'users:create', 'users:read'],
+          permissions: [
+            'roles:manage',
+            'roles:read',
+            'users:create',
+            'users:read',
+            'users:deactivate',
+          ],
         },
       }),
       emptyCtx,
@@ -1270,6 +1293,17 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
       emptyCtx,
     );
     expect(escalateUser.status).toBe(403);
+
+    // Non-self actor with users:deactivate cannot deactivate the sole remaining active Admin
+    const lastAdminDeact = await userStatusPatch(
+      makeReq(`http://127.0.0.1:3001/api/users/${admin.userId}/status`, {
+        method: 'PATCH',
+        auth: mgrSession,
+        body: { status: 'inactive' },
+      }),
+      { params: Promise.resolve({ id: admin.userId }) },
+    );
+    expect(lastAdminDeact.status).toBe(409);
 
     // Update QA role to revoke dashboard:read -> takes effect immediately via cache invalidation
     const qaRole = roles.find((r) => r.key === 'qa')!;
@@ -2016,5 +2050,142 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
         )
       ).status,
     ).toBe(403);
+  });
+
+  it('seeds realistic demo processes, role permissions, and sales orders idempotently when includeDemo is enabled', async () => {
+    await runSeed({ includeDemo: true });
+    // Re-running seed must be completely idempotent (no duplicate key errors)
+    await runSeed({ includeDemo: true });
+    invalidatePermissionCache();
+
+    const admin = await loginAs('admin@sanolet.com', 'AdminPassword1!');
+    const stagesRes = await stagesGet(
+      makeReq('http://127.0.0.1:3001/api/stages', { auth: admin }),
+      emptyCtx,
+    );
+    expect(stagesRes.status).toBe(200);
+    const stages = z
+      .array(StageDefinitionDtoSchema)
+      .parse(((await stagesRes.json()) as { data: unknown }).data);
+    expect(stages).toHaveLength(8);
+    expect(stages.every((s) => !s.isSystem)).toBe(true);
+    const fieldTypes = new Set(stages.flatMap((s) => s.fields.map((f) => f.type)));
+    expect(Array.from(fieldTypes).sort()).toEqual([
+      'boolean',
+      'date',
+      'multi_select',
+      'number',
+      'select',
+      'text',
+      'textarea',
+    ]);
+
+    const dashRes = await dashboardGet(
+      makeReq('http://127.0.0.1:3001/api/dashboard/summary?plant=All', { auth: admin }),
+      emptyCtx,
+    );
+    expect(dashRes.status).toBe(200);
+    const summary = DashboardSummaryDtoSchema.parse(
+      ((await dashRes.json()) as { data: unknown }).data,
+    );
+    expect(summary.kpis).toEqual({
+      total: 10,
+      active: 7,
+      dispatched: 2,
+      cancelled: 1,
+      overdue: 3,
+      dueSoon: 3,
+    });
+
+    const ordersRes = await ordersGet(
+      makeReq('http://127.0.0.1:3001/api/orders?page=1&limit=25', { auth: admin }),
+      emptyCtx,
+    );
+    expect(ordersRes.status).toBe(200);
+    const orders = z
+      .array(RecentOrderDtoSchema)
+      .parse(((await ordersRes.json()) as { data: unknown }).data);
+    expect(orders).toHaveLength(10);
+
+    // Every seeded sales order detail (across all 5 product types) must strictly satisfy SalesOrderDetailDtoSchema
+    for (const orderSummary of orders) {
+      const eachRes = await orderGet(
+        makeReq(`http://127.0.0.1:3001/api/orders/${orderSummary.id}`, { auth: admin }),
+        { params: Promise.resolve({ id: orderSummary.id }) },
+      );
+      expect(eachRes.status).toBe(200);
+      SalesOrderDetailDtoSchema.parse(((await eachRes.json()) as { data: unknown }).data);
+    }
+
+    const qcOrderSummary = orders.find((o) => o.stageKey === 'qc' && o.plant === 'General');
+    expect(qcOrderSummary).toBeDefined();
+
+    const detailRes = await orderGet(
+      makeReq(`http://127.0.0.1:3001/api/orders/${qcOrderSummary!.id}`, { auth: admin }),
+      { params: Promise.resolve({ id: qcOrderSummary!.id }) },
+    );
+    expect(detailRes.status).toBe(200);
+    const detail = SalesOrderDetailDtoSchema.parse(
+      ((await detailRes.json()) as { data: unknown }).data,
+    );
+    expect(detail.brandSnapshot?.brandName).toBe('WELLMET-500');
+    expect(detail.printedFoilKg).toBeGreaterThan(0);
+
+    // Seeded demo orders showcase distinct per-order workflows & parallel execution
+    const parallelDemoSummary = orders.find((o) => o.orderNo === 'SNL-GL-2026-12-0001');
+    expect(parallelDemoSummary?.activeStageKeys).toEqual(['pis', 'artwork']);
+    const parallelDetailRes = await orderGet(
+      makeReq(`http://127.0.0.1:3001/api/orders/${parallelDemoSummary!.id}`, { auth: admin }),
+      { params: Promise.resolve({ id: parallelDemoSummary!.id }) },
+    );
+    const parallelDetail = SalesOrderDetailDtoSchema.parse(
+      ((await parallelDetailRes.json()) as { data: unknown }).data,
+    );
+    expect(parallelDetail.processFlow.map((s) => s.stageKey)).toEqual([
+      'pis',
+      'artwork',
+      'pm_supply',
+      'production',
+      'qc',
+      'packing',
+      'dispatched',
+    ]);
+    expect(parallelDetail.processFlow[0]?.isParallel).toBe(true);
+    expect(parallelDetail.processFlow[1]?.isParallel).toBe(true);
+
+    const customDemoSummary = orders.find((o) => o.orderNo === 'SNL-GE-2026-12-0001');
+    const customDetailRes = await orderGet(
+      makeReq(`http://127.0.0.1:3001/api/orders/${customDemoSummary!.id}`, { auth: admin }),
+      { params: Promise.resolve({ id: customDemoSummary!.id }) },
+    );
+    const customDetail = SalesOrderDetailDtoSchema.parse(
+      ((await customDetailRes.json()) as { data: unknown }).data,
+    );
+    expect(customDetail.processFlow.map((s) => s.stageKey)).toEqual([
+      'pis',
+      'pm_supply',
+      'production',
+      'packing',
+      'dispatch',
+      'dispatched',
+    ]);
+    expect(detail.canViewRates).toBe(true);
+    expect(detail.comments.length).toBeGreaterThan(0);
+
+    // QC user only sees QC process and rates are strictly stripped
+    const qc = await loginAs('rajesh.mehta@sanolet.com', 'QcPassword1!');
+    const qcDetailRes = await orderGet(
+      makeReq(`http://127.0.0.1:3001/api/orders/${qcOrderSummary!.id}`, { auth: qc }),
+      { params: Promise.resolve({ id: qcOrderSummary!.id }) },
+    );
+    expect(qcDetailRes.status).toBe(200);
+    const qcDetail = SalesOrderDetailDtoSchema.parse(
+      ((await qcDetailRes.json()) as { data: unknown }).data,
+    );
+    expect(qcDetail.canViewRates).toBe(false);
+    expect(qcDetail.rate).toBeNull();
+    expect(qcDetail.amount).toBeNull();
+    expect(qcDetail.accessibleStageKeys).toEqual(['qc']);
+    expect(qcDetail.editableStageKeys).toEqual(['qc']);
   });
 });

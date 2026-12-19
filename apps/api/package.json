@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "migrate": "migrate-mongo up -f migrate-mongo-config.cjs",
     "seed": "tsx src/db/seed.ts",
+    "seed:clean": "tsx src/db/seed.ts --clean",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage"
   },
