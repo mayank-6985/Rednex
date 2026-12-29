@@ -1,12 +1,14 @@
 import {
+  getProcessReadPermission,
+  getProcessUpdatePermission,
   type ProcessFieldDefinition,
   PERMISSIONS,
   type StageColorToken,
   type StageDefinitionDto,
+  slugifyProcessKey,
   validateAndApplyReorder,
 } from '@sanolet/contracts';
 import {
-  AlertCircle,
   Archive,
   ArrowDown,
   ArrowRight,
@@ -24,6 +26,7 @@ import {
 } from 'lucide-react';
 import { type DragEvent, Fragment, memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth, usePermission } from '@/features/auth/hooks/useAuth';
+import { useRoles, useUpdateRole } from '@/features/roles/hooks/useRoles';
 import {
   useCreateStage,
   useDeleteStage,
@@ -42,8 +45,9 @@ import {
   DialogTitle,
 } from '@/shared/components/ui/Dialog';
 import { Badge, Card, Input, Skeleton } from '@/shared/components/ui/primitives';
+import { useToast } from '@/shared/components/ui/Toast';
 import { cn, mapErrorMessage, STAGE_COLOR_STYLES } from '@/shared/lib/utils';
-import { ProcessEditorDialog } from './ProcessEditorDialog';
+import { ProcessEditorDialog, type ProcessEditorSubmitOptions } from './ProcessEditorDialog';
 
 interface StageRowProps {
   stage: StageDefinitionDto;
@@ -325,12 +329,16 @@ const StageRow = memo(function StageRow({
 });
 
 export function WorkflowPage() {
+  const { toast } = useToast();
   const { isLoading: authLoading } = useAuth();
   const canRead = usePermission(PERMISSIONS.WORKFLOW_READ);
   const canManage = usePermission(PERMISSIONS.WORKFLOW_MANAGE);
+  const canManageRoles = usePermission(PERMISSIONS.ROLES_MANAGE);
   const { stages, stepGroups, isLoading, isError, error } = useStages(canRead || canManage);
+  const rolesQuery = useRoles(canManage && canManageRoles);
   const createMutation = useCreateStage();
   const updateMutation = useUpdateStage();
+  const updateRoleMutation = useUpdateRole();
   const deleteMutation = useDeleteStage();
   const reorderMutation = useReorderStages();
   const parallelMutation = useToggleStageParallel();
@@ -339,9 +347,6 @@ export function WorkflowPage() {
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [savingTargetDaysId, setSavingTargetDaysId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
-    null,
-  );
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingStage, setEditingStage] = useState<StageDefinitionDto | null>(null);
   const [editorError, setEditorError] = useState<string | null>(null);
@@ -376,20 +381,19 @@ export function WorkflowPage() {
     (nextIds: string[], successMessage: string) => {
       const check = validateAndApplyReorder(orderedStages, nextIds);
       if (!check.ok) {
-        setFeedback({ type: 'error', text: check.message });
+        toast.error(check.message);
         return;
       }
-      setFeedback(null);
       reorderMutation.mutate(nextIds, {
         onSuccess: () => {
-          setFeedback({ type: 'success', text: successMessage });
+          toast.success(successMessage);
         },
         onError: (err) => {
-          setFeedback({ type: 'error', text: mapErrorMessage(err) });
+          toast.error(mapErrorMessage(err));
         },
       });
     },
-    [orderedStages, reorderMutation],
+    [orderedStages, reorderMutation, toast],
   );
 
   const handleDrop = useCallback(
@@ -406,10 +410,7 @@ export function WorkflowPage() {
       const sourceStage = orderedStages[sourceIdx]!;
       const targetStage = orderedStages[targetIdx]!;
       if (sourceStage.isSequenceLocked || targetStage.isSequenceLocked) {
-        setFeedback({
-          type: 'error',
-          text: 'Parallel-paired and final stages are locked and cannot be reordered.',
-        });
+        toast.error('Parallel and final stages are locked and cannot be reordered.');
         return;
       }
 
@@ -421,7 +422,7 @@ export function WorkflowPage() {
         `Moved "${sourceStage.label}" — sidebar and dashboard updated.`,
       );
     },
-    [draggedId, indexById, orderedStages, commitReorder],
+    [draggedId, indexById, orderedStages, commitReorder, toast],
   );
 
   const handleMove = useCallback(
@@ -448,28 +449,67 @@ export function WorkflowPage() {
     [activeIndexById, activeStages, indexById, orderedStages, commitReorder],
   );
 
+  const applyRoleAccessChanges = useCallback(
+    async (
+      stageKey: string,
+      roleAccess: Record<string, 'none' | 'read' | 'update'> | undefined,
+    ) => {
+      if (!canManageRoles || !roleAccess) return;
+      const rolesList = rolesQuery.data ?? [];
+      const readPerm = getProcessReadPermission(stageKey);
+      const updatePerm = getProcessUpdatePermission(stageKey);
+      const updates: Promise<unknown>[] = [];
+
+      for (const role of rolesList) {
+        const desired = roleAccess[role.id];
+        if (!desired) continue;
+        const nextSet = new Set(role.permissions);
+        const hadRead = nextSet.has(readPerm);
+        const hadUpdate = nextSet.has(updatePerm);
+        const wantsRead = desired === 'read' || desired === 'update';
+        const wantsUpdate = desired === 'update';
+        if (hadRead === wantsRead && hadUpdate === wantsUpdate) continue;
+
+        if (wantsRead) nextSet.add(readPerm);
+        else nextSet.delete(readPerm);
+        if (wantsUpdate) nextSet.add(updatePerm);
+        else nextSet.delete(updatePerm);
+
+        updates.push(
+          updateRoleMutation.mutateAsync({
+            roleId: role.id,
+            payload: { permissions: Array.from(nextSet), description: role.description },
+          }),
+        );
+      }
+
+      if (updates.length > 0) {
+        await Promise.all(updates);
+      }
+    },
+    [canManageRoles, rolesQuery.data, updateRoleMutation],
+  );
+
   const handleToggleParallel = useCallback(
     (stageId: string, nextChecked: boolean) => {
       const stage = orderedStages.find((s) => s.id === stageId);
-      setFeedback(null);
       parallelMutation.mutate(
         { stageId, isParallel: nextChecked },
         {
           onSuccess: () => {
-            setFeedback({
-              type: 'success',
-              text: nextChecked
-                ? `"${stage?.label ?? 'Process'}" paired in parallel and locked from dragging.`
+            toast.success(
+              nextChecked
+                ? `"${stage?.label ?? 'Process'}" added to parallel group and locked from dragging.`
                 : `"${stage?.label ?? 'Process'}" unlocked back to sequential order.`,
-            });
+            );
           },
           onError: (err) => {
-            setFeedback({ type: 'error', text: mapErrorMessage(err) });
+            toast.error(mapErrorMessage(err));
           },
         },
       );
     },
-    [orderedStages, parallelMutation],
+    [orderedStages, parallelMutation, toast],
   );
 
   const openCreateDialog = useCallback(() => {
@@ -485,28 +525,42 @@ export function WorkflowPage() {
   }, []);
 
   const handleCreateSubmit = useCallback(
-    (payload: {
-      label: string;
-      description: string;
-      colorToken: StageColorToken;
-      targetDays: number | null;
-      isTerminal: boolean;
-      showInSidebar: boolean;
-      fields: ProcessFieldDefinition[];
-    }) => {
+    (
+      payload: {
+        label: string;
+        description: string;
+        colorToken: StageColorToken;
+        targetDays: number | null;
+        isTerminal: boolean;
+        showInSidebar: boolean;
+        fields: ProcessFieldDefinition[];
+      },
+      options?: ProcessEditorSubmitOptions,
+    ) => {
       setEditorError(null);
       createMutation.mutate(payload, {
-        onSuccess: () => {
-          setEditorOpen(false);
-          setFeedback({
-            type: 'success',
-            text: `Created process "${payload.label}" — available in sidebar, dashboard, and Users & Roles.`,
-          });
+        onSuccess: (updatedStages) => {
+          const targetKey = slugifyProcessKey(payload.label);
+          const createdStage =
+            updatedStages.find((s) => s.key === targetKey) ??
+            updatedStages.find((s) => s.label === payload.label);
+          void applyRoleAccessChanges(createdStage?.key ?? targetKey, options?.roleAccess)
+            .then(() => {
+              setEditorOpen(false);
+              toast.success(
+                `Created process "${payload.label}" — available in sidebar, dashboard, and Users & Roles.`,
+              );
+            })
+            .catch((err) => {
+              const msg = mapErrorMessage(err);
+              setEditorError(msg);
+              toast.error(msg);
+            });
         },
         onError: (err) => setEditorError(mapErrorMessage(err)),
       });
     },
-    [createMutation],
+    [createMutation, applyRoleAccessChanges, toast],
   );
 
   const handleUpdateSubmit = useCallback(
@@ -522,29 +576,36 @@ export function WorkflowPage() {
         fields: ProcessFieldDefinition[];
         version: number;
       },
+      options?: ProcessEditorSubmitOptions,
     ) => {
       setEditorError(null);
       updateMutation.mutate(
         { stageId, payload },
         {
-          onSuccess: () => {
-            setEditorOpen(false);
-            setEditingStage(null);
-            setFeedback({
-              type: 'success',
-              text: `Updated process "${payload.label}".`,
-            });
+          onSuccess: (updatedStages) => {
+            const stageKey =
+              updatedStages.find((s) => s.id === stageId)?.key ?? editingStage?.key ?? '';
+            void applyRoleAccessChanges(stageKey, options?.roleAccess)
+              .then(() => {
+                setEditorOpen(false);
+                setEditingStage(null);
+                toast.success(`Updated process "${payload.label}".`);
+              })
+              .catch((err) => {
+                const msg = mapErrorMessage(err);
+                setEditorError(msg);
+                toast.error(msg);
+              });
           },
           onError: (err) => setEditorError(mapErrorMessage(err)),
         },
       );
     },
-    [updateMutation],
+    [updateMutation, applyRoleAccessChanges, editingStage, toast],
   );
 
   const handleArchiveToggle = useCallback(
     (stage: StageDefinitionDto, nextActive: boolean) => {
-      setFeedback(null);
       updateMutation.mutate(
         {
           stageId: stage.id,
@@ -553,36 +614,34 @@ export function WorkflowPage() {
         {
           onSuccess: () => {
             setDeleteTarget(null);
-            setFeedback({
-              type: 'success',
-              text: nextActive
+            toast.success(
+              nextActive
                 ? `Restored process "${stage.label}".`
                 : `Archived process "${stage.label}". Historical order data is preserved.`,
-            });
+            );
           },
           onError: (err) => {
-            setFeedback({ type: 'error', text: mapErrorMessage(err) });
+            toast.error(mapErrorMessage(err));
           },
         },
       );
     },
-    [updateMutation],
+    [updateMutation, toast],
   );
 
   const handleConfirmDelete = useCallback(() => {
     if (!deleteTarget) return;
-    setFeedback(null);
     deleteMutation.mutate(deleteTarget.id, {
       onSuccess: () => {
         const name = deleteTarget.label;
         setDeleteTarget(null);
-        setFeedback({ type: 'success', text: `Deleted process "${name}".` });
+        toast.success(`Deleted process "${name}".`);
       },
       onError: (err) => {
-        setFeedback({ type: 'error', text: mapErrorMessage(err) });
+        toast.error(mapErrorMessage(err));
       },
     });
-  }, [deleteTarget, deleteMutation]);
+  }, [deleteTarget, deleteMutation, toast]);
 
   const handleDragStart = useCallback((id: string) => setDraggedId(id), []);
   const handleDragOver = useCallback((id: string) => setDropTargetId(id), []);
@@ -711,21 +770,6 @@ export function WorkflowPage() {
         </Card>
       )}
 
-      {feedback && (
-        <div
-          role={feedback.type === 'error' ? 'alert' : 'status'}
-          className={cn(
-            'animate-[snl-enter_200ms_ease-out] flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
-            feedback.type === 'error'
-              ? 'border-danger-border bg-danger-soft text-danger'
-              : 'border-primary-border bg-primary-soft text-primary',
-          )}
-        >
-          {feedback.type === 'error' && <AlertCircle className="h-4 w-4 shrink-0" />}
-          <span>{feedback.text}</span>
-        </div>
-      )}
-
       {/* Active Processes */}
       <Card className="p-4 sm:p-5">
         {activeStages.length === 0 ? (
@@ -765,13 +809,11 @@ export function WorkflowPage() {
                 if (stage.isParallel) {
                   canToggleParallel = true;
                 } else if (stage.isTerminal) {
-                  disabledReason = 'Final stage cannot be paired in parallel';
+                  disabledReason = 'Final stage cannot join a parallel group';
                 } else if (idx === 0) {
                   disabledReason = 'The first process cannot pair with a previous process';
                 } else if (prev?.isTerminal) {
                   disabledReason = 'Cannot pair with a final stage';
-                } else if (prev?.isParallel) {
-                  disabledReason = `"${prev.label}" is already in a parallel pair`;
                 } else {
                   canToggleParallel = true;
                 }
@@ -800,27 +842,22 @@ export function WorkflowPage() {
                     onDelete={(st) => setDeleteTarget(st)}
                     onSaveTargetDays={(id, days) => {
                       if (!Number.isInteger(days) || days < 1 || days > 365) {
-                        setFeedback({
-                          type: 'error',
-                          text: 'Completion days must be a whole number between 1 and 365.',
-                        });
+                        toast.error('Completion days must be a whole number between 1 and 365.');
                         return;
                       }
-                      setFeedback(null);
                       setSavingTargetDaysId(id);
                       targetDaysMutation.mutate(
                         { stageId: id, targetDays: days },
                         {
                           onSuccess: () => {
                             setSavingTargetDaysId(null);
-                            setFeedback({
-                              type: 'success',
-                              text: `Updated completion days for ${stage.label} to ${days} ${days === 1 ? 'day' : 'days'}.`,
-                            });
+                            toast.success(
+                              `Updated completion days for ${stage.label} to ${days} ${days === 1 ? 'day' : 'days'}.`,
+                            );
                           },
                           onError: (err) => {
                             setSavingTargetDaysId(null);
-                            setFeedback({ type: 'error', text: mapErrorMessage(err) });
+                            toast.error(mapErrorMessage(err));
                           },
                         },
                       );
@@ -838,8 +875,8 @@ export function WorkflowPage() {
                     <div className="flex items-center gap-2 px-1 text-xs font-semibold uppercase tracking-wider text-primary">
                       <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>
-                        Step {group.stepNumber} &middot; Parallel &amp; Dependent (Drag-and-drop
-                        locked)
+                        Step {group.stepNumber} &middot; {group.stages.length} Parallel Processes
+                        (Drag-and-drop locked)
                       </span>
                     </div>
                     {group.stages.map(renderStageRow)}
@@ -932,7 +969,11 @@ export function WorkflowPage() {
           if (!next) setEditorError(null);
         }}
         editingStage={editingStage}
-        isSubmitting={createMutation.isPending || updateMutation.isPending}
+        roles={rolesQuery.data}
+        canAssignRoles={canManageRoles}
+        isSubmitting={
+          createMutation.isPending || updateMutation.isPending || updateRoleMutation.isPending
+        }
         serverError={editorError}
         onSubmitCreate={handleCreateSubmit}
         onSubmitUpdate={handleUpdateSubmit}

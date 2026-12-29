@@ -466,4 +466,60 @@ describe('Sales Order creation, dynamic process cards, RBAC isolation, comments 
     ).toBeInTheDocument();
     expect(screen.getByText(/no processes configured yet/i)).toBeInTheDocument();
   });
+
+  it('supports 3+ parallel processes per order and executes all 3 concurrently before advancing', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderWithProviders(<OrdersRoutes />, { route: '/orders/new' });
+
+    await screen.findByTestId('order-flow-step-artwork');
+    await user.click(screen.getByLabelText('Parallel with previous for Artwork'));
+    await user.click(screen.getByLabelText('Parallel with previous for PM Supply'));
+    expect(screen.getByText('3 Parallel')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText(/select plant/i), 'General');
+    await user.selectOptions(screen.getByLabelText(/product type/i), 'Tablet');
+    await user.click(screen.getByLabelText(/brand name/i));
+    await user.click(await screen.findByRole('option', { name: /wellmet-500/i }));
+    await user.type(screen.getByLabelText(/party name/i), 'Tri-Parallel Pharma');
+    await user.type(screen.getByLabelText(/quantity of box/i), '100');
+    await user.type(screen.getByLabelText(/quantity of strip/i), '1000');
+    await user.type(screen.getByLabelText(/quantity of nos/i), '10000');
+    await user.click(screen.getByRole('button', { name: /create order/i }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'SNL-GT-2026-12-0001' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      /created sales order snl-gt-2026-12-0001/i,
+    );
+
+    const pisCard = screen.getByTestId('stage-card-pis');
+    const artworkCard = screen.getByTestId('stage-card-artwork');
+    const pmCard = screen.getByTestId('stage-card-pm_supply');
+    const prodCard = screen.getByTestId('stage-card-production');
+    expect(within(pisCard).getByText('In progress')).toBeInTheDocument();
+    expect(within(artworkCard).getByText('In progress')).toBeInTheDocument();
+    expect(within(pmCard).getByText('In progress')).toBeInTheDocument();
+    expect(within(prodCard).getByText('Upcoming')).toBeInTheDocument();
+
+    // Complete 1st and 2nd -> Production stays Upcoming until 3rd completes
+    await user.click(within(pisCard).getByLabelText('COA'));
+    await user.click(within(pisCard).getByRole('button', { name: /save pis/i }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/saved and completed pis/i);
+    expect(within(prodCard).getByText('Upcoming')).toBeInTheDocument();
+
+    await user.type(within(artworkCard).getByLabelText(/artwork code/i), 'ART-3');
+    await user.type(within(artworkCard).getByLabelText(/approval date/i), '2026-12-18');
+    await user.click(within(artworkCard).getByRole('button', { name: /save artwork/i }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/saved and completed artwork/i);
+    expect(within(prodCard).getByText('Upcoming')).toBeInTheDocument();
+
+    await user.click(within(pmCard).getByLabelText('Mono Box'));
+    await user.click(within(pmCard).getByRole('button', { name: /save pm supply/i }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/saved and completed pm supply/i);
+
+    await waitFor(() => {
+      expect(within(prodCard).getByText('In progress')).toBeInTheDocument();
+    });
+  });
 });

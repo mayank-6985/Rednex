@@ -646,18 +646,56 @@ function sortByDisplayOrder(stages: readonly StageDefinitionDto[]): StageDefinit
 }
 
 /**
- * Recomputes deterministic `displayOrder`, logical `sequence` (parallel pairs
- * share the same step number), and `isSequenceLocked` flags.
+ * Recomputes deterministic `displayOrder`, logical `sequence` (2, 3, or more
+ * contiguous parallel stages share the same step number), and `isSequenceLocked` flags.
+ * Any singleton parallel flag (`groupSize < 2`) is automatically cleared.
  */
 export function normalizeStageSequences(
   stages: readonly StageDefinitionDto[],
 ): StageDefinitionDto[] {
+  const orderedActive = stages.filter((stage) => stage.isActive);
+  const orderedArchived = stages.filter((stage) => !stage.isActive);
+  const partitioned = [...orderedActive, ...orderedArchived];
+
+  const spanIds: Array<string | null> = partitioned.map(() => null);
+  const usedSpanIds = new Set<string>();
+  let activeSpanId: string | null = null;
+  let activeRawId: string | null = null;
+  let spanCounter = 0;
+
+  for (let i = 0; i < partitioned.length; i += 1) {
+    const stage = partitioned[i]!;
+    const raw =
+      stage.isActive && !stage.isTerminal && stage.isParallel && stage.parallelGroupId
+        ? stage.parallelGroupId.trim() || null
+        : null;
+    if (!raw) {
+      activeSpanId = null;
+      activeRawId = null;
+      continue;
+    }
+    if (raw === activeRawId && activeSpanId) {
+      spanIds[i] = activeSpanId;
+    } else {
+      spanCounter += 1;
+      activeRawId = raw;
+      activeSpanId = usedSpanIds.has(raw) ? `${raw}-${spanCounter}` : raw;
+      usedSpanIds.add(activeSpanId);
+      spanIds[i] = activeSpanId;
+    }
+  }
+
+  const groupSizes = new Map<string, number>();
+  for (const id of spanIds) {
+    if (id) groupSizes.set(id, (groupSizes.get(id) ?? 0) + 1);
+  }
+
   let stepNumber = 0;
   let lastGroupId: string | null = null;
 
-  return stages.map((stage, index) => {
-    const isPaired = stage.isActive && stage.isParallel && stage.parallelGroupId !== null;
+  return partitioned.map((stage, index) => {
     if (!stage.isActive) {
+      lastGroupId = null;
       return {
         ...stage,
         displayOrder: index + 1,
@@ -667,17 +705,24 @@ export function normalizeStageSequences(
         isSequenceLocked: stage.isTerminal,
       };
     }
-    if (isPaired && stage.parallelGroupId === lastGroupId) {
-      // Keep the same logical step number as its paired partner.
+
+    const spanId = spanIds[index] ?? null;
+    const isPaired = Boolean(spanId && (groupSizes.get(spanId) ?? 0) >= 2 && !stage.isTerminal);
+    const resolvedGroupId = isPaired && spanId ? spanId : null;
+
+    if (resolvedGroupId && resolvedGroupId === lastGroupId) {
+      // Keep the same logical step number as preceding parallel stages in this group.
     } else {
       stepNumber += 1;
     }
-    lastGroupId = isPaired ? stage.parallelGroupId : null;
+    lastGroupId = resolvedGroupId;
 
     return {
       ...stage,
       displayOrder: index + 1,
       sequence: stepNumber,
+      isParallel: isPaired,
+      parallelGroupId: resolvedGroupId,
       isSequenceLocked: stage.isTerminal || isPaired,
     };
   });
@@ -711,8 +756,9 @@ export function groupStagesByStep(stages: readonly StageDefinitionDto[]): Pipeli
 }
 
 /**
- * Pairs a stage with the stage immediately above it when `nextIsParallel` is true,
- * locking both from drag-and-drop reordering until unchecked.
+ * Adds a stage to the parallel group immediately above it when `nextIsParallel` is true
+ * (supporting 2, 3, or more concurrent stages), locking drag-and-drop on all group members.
+ * When `nextIsParallel` is false, removes only the target stage and preserves remaining groups of >= 2.
  */
 export function applyParallelToggle(
   stages: readonly StageDefinitionDto[],
@@ -720,20 +766,20 @@ export function applyParallelToggle(
   nextIsParallel: boolean,
 ): StageMutationResult {
   const ordered = sortByDisplayOrder(stages);
-  const idx = ordered.findIndex((stage) => stage.id === targetStageId);
-  if (idx === -1) {
+  const targetIdx = ordered.findIndex((stage) => stage.id === targetStageId);
+  if (targetIdx === -1) {
     return { ok: false, code: 'NOT_FOUND', message: 'Process definition not found.' };
   }
 
-  const target = ordered[idx]!;
-  if (!target.isActive) {
+  const rawTarget = ordered[targetIdx]!;
+  if (!rawTarget.isActive) {
     return {
       ok: false,
       code: 'CONFLICT',
       message: 'Archived processes cannot be paired in parallel.',
     };
   }
-  if (target.isTerminal) {
+  if (rawTarget.isTerminal) {
     return {
       ok: false,
       code: 'SYSTEM_STAGE_PROTECTED',
@@ -741,20 +787,25 @@ export function applyParallelToggle(
     };
   }
 
+  // Partition active stages ahead of archived stages so active stages form a contiguous sequence.
+  const activeOrdered = ordered.filter((stage) => stage.isActive);
+  const archivedOrdered = ordered.filter((stage) => !stage.isActive);
+  const activeIdx = activeOrdered.findIndex((stage) => stage.id === targetStageId);
+  const target = activeOrdered[activeIdx]!;
+
   if (!nextIsParallel) {
     if (!target.parallelGroupId) {
-      return { ok: true, stages: normalizeStageSequences(ordered) };
+      return { ok: true, stages: normalizeStageSequences([...activeOrdered, ...archivedOrdered]) };
     }
-    const groupId = target.parallelGroupId;
-    const next = ordered.map((stage) =>
-      stage.parallelGroupId === groupId
+    const next = [...activeOrdered, ...archivedOrdered].map((stage) =>
+      stage.id === target.id
         ? { ...stage, isParallel: false, parallelGroupId: null, isSequenceLocked: stage.isTerminal }
         : stage,
     );
     return { ok: true, stages: normalizeStageSequences(next) };
   }
 
-  if (idx === 0) {
+  if (activeIdx === 0) {
     return {
       ok: false,
       code: 'INVALID_STAGE_SEQUENCE',
@@ -762,14 +813,7 @@ export function applyParallelToggle(
     };
   }
 
-  const previous = ordered[idx - 1]!;
-  if (!previous.isActive) {
-    return {
-      ok: false,
-      code: 'INVALID_STAGE_SEQUENCE',
-      message: 'Cannot pair with an archived process.',
-    };
-  }
+  const previous = activeOrdered[activeIdx - 1]!;
   if (previous.isTerminal) {
     return {
       ok: false,
@@ -778,20 +822,12 @@ export function applyParallelToggle(
     };
   }
 
-  if (previous.parallelGroupId && previous.parallelGroupId !== target.parallelGroupId) {
-    return {
-      ok: false,
-      code: 'PARALLEL_STAGE_LOCKED',
-      message: `"${previous.label}" is already locked in another parallel pair. Uncheck it first.`,
-    };
+  if (target.parallelGroupId && target.parallelGroupId === previous.parallelGroupId) {
+    return { ok: true, stages: normalizeStageSequences([...activeOrdered, ...archivedOrdered]) };
   }
 
-  if (target.parallelGroupId) {
-    return { ok: true, stages: normalizeStageSequences(ordered) };
-  }
-
-  const groupId = `parallel-${previous.key}-${target.key}`;
-  const next = ordered.map((stage) =>
+  const groupId = previous.parallelGroupId ?? `parallel-${previous.key}-${target.key}`;
+  const next = [...activeOrdered, ...archivedOrdered].map((stage) =>
     stage.id === previous.id || stage.id === target.id
       ? { ...stage, isParallel: true, parallelGroupId: groupId, isSequenceLocked: true }
       : stage,

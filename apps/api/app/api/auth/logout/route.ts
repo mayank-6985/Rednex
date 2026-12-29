@@ -3,10 +3,9 @@ import { connectToDatabase } from '@/db/connection';
 import {
   buildSecurityHeaders,
   clearSessionCookie,
+  extractSessionToken,
   jsonError,
   jsonOk,
-  parseCookieHeader,
-  SESSION_COOKIE_NAME,
   verifyMutationSecurity,
 } from '@/middleware/security';
 import { createPreflightHandler, handleRouteError } from '@/middleware/withAuth';
@@ -30,7 +29,7 @@ export async function POST(request: Request) {
   }
   try {
     await connectToDatabase();
-    const rawToken = parseCookieHeader(request.headers.get('cookie'), SESSION_COOKIE_NAME);
+    const rawToken = extractSessionToken(request);
     await authService.logout(rawToken);
     return jsonOk(
       { message: 'Signed out.' },

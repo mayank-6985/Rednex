@@ -1,4 +1,9 @@
-import { PERMISSIONS, type RecentOrderDto } from '@sanolet/contracts';
+import {
+  getProcessReadPermission,
+  getProcessUpdatePermission,
+  PERMISSIONS,
+  type RecentOrderDto,
+} from '@sanolet/contracts';
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table';
 import {
   Activity,
@@ -207,7 +212,10 @@ export function DashboardPage() {
       (stage) =>
         !stage.isTerminal &&
         (stage.overdueCount > 0 || stage.dueSoonCount > 0) &&
-        (can('*') || can(stage.requiredPermission)),
+        (can('*') ||
+          can(PERMISSIONS.WORKFLOW_MANAGE) ||
+          can(getProcessReadPermission(stage.key)) ||
+          can(getProcessUpdatePermission(stage.key))),
     );
   }, [data?.pipelineCounts, can]);
 
@@ -386,12 +394,14 @@ export function DashboardPage() {
                 Synced directly with your active stage sequence. Click any stage to filter orders.
               </p>
             </div>
-            <Link
-              to="/workflow"
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-primary transition-all duration-150 ease-out hover:bg-primary-soft active:scale-[0.97]"
-            >
-              Manage processes <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </Link>
+            {(can(PERMISSIONS.WORKFLOW_READ) || can(PERMISSIONS.WORKFLOW_MANAGE)) && (
+              <Link
+                to="/workflow"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-primary transition-all duration-150 ease-out hover:bg-primary-soft active:scale-[0.97]"
+              >
+                Manage processes <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            )}
           </div>
 
           {isLoading ? (
@@ -422,7 +432,9 @@ export function DashboardPage() {
                     >
                       <div className="flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-primary">
                         <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Step {step.stepNumber} &middot; Parallel</span>
+                        <span>
+                          Step {step.stepNumber} &middot; {step.stages.length} Parallel
+                        </span>
                       </div>
                       <div className="flex flex-wrap gap-2">
                         {step.stages.map((stage) => {

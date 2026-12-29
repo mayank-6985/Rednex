@@ -7,10 +7,12 @@ import { useAuth } from '../hooks/useAuth';
 import { BrandLockup } from '@/shared/components/BrandLogo';
 import { Button } from '@/shared/components/ui/Button';
 import { Card, Input } from '@/shared/components/ui/primitives';
+import { useToast } from '@/shared/components/ui/Toast';
 import { mapErrorMessage } from '@/shared/lib/utils';
 
 export function ChangePasswordPage() {
   const { changePasswordMutation } = useAuth();
+  const { toast } = useToast();
   const navigate = useNavigate();
 
   const {
@@ -25,6 +27,7 @@ export function ChangePasswordPage() {
   const onSubmit = (values: ChangePasswordRequest) => {
     changePasswordMutation.mutate(values, {
       onSuccess: () => {
+        toast.success('Password updated successfully.');
         void navigate('/', { replace: true });
       },
     });

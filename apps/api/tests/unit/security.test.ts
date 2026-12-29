@@ -17,6 +17,7 @@ import { checkLoginRateLimit, resetLoginRateLimit } from '@/lib/rateLimiter';
 import {
   buildSecurityHeaders,
   clearSessionCookie,
+  extractSessionToken,
   isOriginAllowed,
   parseCookieHeader,
   serializeSessionCookie,
@@ -163,6 +164,37 @@ describe('API security, crypto, env, and permission cache unit tests', () => {
     const prodHeaders = buildSecurityHeaders('http://127.0.0.1:5173', allowed, true);
     expect(prodHeaders['Strict-Transport-Security']).toBeDefined();
     expect(prodHeaders['Access-Control-Allow-Origin']).toBe('http://127.0.0.1:5173');
+    expect(prodHeaders['Access-Control-Allow-Headers']).toContain('Authorization');
+
+    // extractSessionToken prefers httpOnly cookie, then falls back cleanly to Authorization: Bearer
+    expect(
+      extractSessionToken(
+        new Request('http://127.0.0.1:3001/api/auth/me', {
+          headers: { cookie: 'snl_session=cookie-tok', authorization: 'Bearer bearer-tok' },
+        }),
+      ),
+    ).toBe('cookie-tok');
+    expect(
+      extractSessionToken(
+        new Request('http://127.0.0.1:3001/api/auth/me', {
+          headers: { authorization: 'Bearer bearer-tok-123' },
+        }),
+      ),
+    ).toBe('bearer-tok-123');
+    expect(
+      extractSessionToken(
+        new Request('http://127.0.0.1:3001/api/auth/me', {
+          headers: { authorization: 'Bearer   ' },
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      extractSessionToken(
+        new Request('http://127.0.0.1:3001/api/auth/me', {
+          headers: { authorization: 'Basic abc' },
+        }),
+      ),
+    ).toBeNull();
 
     expect(await verifyPassword('not-a-valid-argon2-hash', 'x')).toBe(false);
     expect(handleRouteError({ code: 11000 }, {}).status).toBe(409);

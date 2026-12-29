@@ -319,7 +319,7 @@ export function OrderProcessFlowBuilder({
                   ))}
                   {group.isParallel && (
                     <Badge className="border-primary-border bg-surface text-primary text-[10px]">
-                      Parallel
+                      {group.stages.length} Parallel
                     </Badge>
                   )}
                 </div>
@@ -518,6 +518,11 @@ export function OrderProcessFlowBuilder({
                     />
                     <label
                       htmlFor={parallelId}
+                      title={
+                        prevStep?.isParallel
+                          ? `Join ${prevStep.label}'s parallel group (supports 3+ parallel processes)`
+                          : 'Run alongside the process above'
+                      }
                       className={cn(
                         'inline-flex min-h-[44px] items-center text-xs font-medium select-none',
                         canToggleParallelHere ? 'cursor-pointer text-ink' : 'text-ink-subtle',

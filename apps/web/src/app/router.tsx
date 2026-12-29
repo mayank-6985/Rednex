@@ -1,8 +1,15 @@
+import {
+  getProcessReadPermission,
+  getProcessUpdatePermission,
+  humanizePermission,
+  PERMISSIONS,
+} from '@sanolet/contracts';
 import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { useStages } from '@/features/workflow/hooks/useStages';
 import { AppShell } from '@/shared/components/AppShell';
-import { Skeleton } from '@/shared/components/ui/primitives';
+import { Badge, Card, Skeleton } from '@/shared/components/ui/primitives';
 
 const LoginPage = lazy(() =>
   import('@/features/auth/components/LoginPage').then((m) => ({ default: m.LoginPage })),
@@ -68,6 +75,64 @@ function ProtectedShell() {
   return <AppShell />;
 }
 
+function HomeRoute() {
+  const { user, isLoading, can } = useAuth();
+  const hasDashboard = can(PERMISSIONS.DASHBOARD_READ);
+  const stagesQuery = useStages(Boolean(user) && !hasDashboard);
+
+  if (isLoading) return <RouteLoader />;
+  if (hasDashboard) return <DashboardPage />;
+  if (stagesQuery.isLoading) return <RouteLoader />;
+
+  const firstProcess = stagesQuery.stages.find(
+    (st) =>
+      st.isActive &&
+      (can(getProcessReadPermission(st.key)) || can(getProcessUpdatePermission(st.key))),
+  );
+  if (firstProcess) return <Navigate to={firstProcess.sidebarPath} replace />;
+  if (can(PERMISSIONS.ORDERS_READ)) return <Navigate to="/orders" replace />;
+  if (can(PERMISSIONS.ORDERS_CREATE)) return <Navigate to="/orders/new" replace />;
+  if (can(PERMISSIONS.PRODUCT_MASTER_READ) || can(PERMISSIONS.PRODUCT_MASTER_MANAGE)) {
+    return <Navigate to="/product-master" replace />;
+  }
+  if (can(PERMISSIONS.WORKFLOW_READ) || can(PERMISSIONS.WORKFLOW_MANAGE)) {
+    return <Navigate to="/workflow" replace />;
+  }
+  if (can(PERMISSIONS.USERS_READ)) return <Navigate to="/users" replace />;
+
+  return (
+    <Card className="mx-auto max-w-xl p-6 sm:p-8 space-y-4">
+      <div>
+        <h1 className="text-xl font-bold tracking-tight text-ink">
+          Welcome, {user?.name ?? 'User'}
+        </h1>
+        <p className="mt-1 text-sm text-ink-muted">
+          Signed in as <span className="font-semibold text-ink">{user?.roleName}</span> (
+          {user?.plantScope === 'All' ? 'All Plants' : `${user?.plantScope} Plant`}).
+        </p>
+      </div>
+      <div className="space-y-2">
+        <p className="text-xs font-semibold uppercase tracking-wider text-ink-subtle">
+          Granted Role Scope
+        </p>
+        <div className="flex flex-wrap gap-1.5">
+          {(user?.permissions ?? []).length > 0 ? (
+            user?.permissions.map((perm) => (
+              <Badge key={perm} className="border-primary-border bg-primary-soft text-primary">
+                {humanizePermission(perm)}
+              </Badge>
+            ))
+          ) : (
+            <span className="text-xs text-ink-subtle">
+              No operational modules assigned yet. Contact an Administrator.
+            </span>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 export function AppRouter() {
   return (
     <Suspense fallback={<RouteLoader />}>
@@ -75,7 +140,7 @@ export function AppRouter() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/change-password" element={<ChangePasswordPage />} />
         <Route element={<ProtectedShell />}>
-          <Route path="/" element={<DashboardPage />} />
+          <Route path="/" element={<HomeRoute />} />
           <Route path="/workflow" element={<WorkflowPage />} />
           <Route path="/users" element={<UsersPage />} />
           <Route path="/orders" element={<OrdersPlaceholderPage />} />

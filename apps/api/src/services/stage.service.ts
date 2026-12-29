@@ -163,19 +163,17 @@ export const stageService = {
       }
 
       const allDocs = await stageRepository.findAll(session);
-      const dtos = allDocs
-        .map((doc) => toStageDto(doc))
-        .map((dto) => {
-          if (breakPairing && dto.parallelGroupId === existing.parallelGroupId) {
-            return {
-              ...dto,
-              isParallel: false,
-              parallelGroupId: null,
-              isSequenceLocked: dto.isTerminal,
-            };
-          }
-          return dto;
-        });
+      let dtos = allDocs.map((doc) => toStageDto(doc));
+      const wasRestoredNonTerminal = !existing.isActive && nextIsActive && !nextIsTerminal;
+      if (wasRestoredNonTerminal) {
+        const restored = dtos.find((d) => d.id === stageId);
+        const withoutRestored = dtos.filter((d) => d.id !== stageId);
+        const firstTerminalIdx = withoutRestored.findIndex((s) => s.isActive && s.isTerminal);
+        if (restored && firstTerminalIdx >= 0) {
+          withoutRestored.splice(firstTerminalIdx, 0, restored);
+          dtos = withoutRestored;
+        }
+      }
       const normalized = normalizeStageSequences(dtos);
       await stageRepository.persistSequenceBatch(normalized, session);
 
@@ -207,21 +205,9 @@ export const stageService = {
       await stageRepository.deleteById(stageId, session);
 
       const remainingDocs = await stageRepository.findAll(session);
-      const unlinked = remainingDocs
-        .map((doc) => toStageDto(doc))
-        .map((dto) => {
-          if (existing.parallelGroupId && dto.parallelGroupId === existing.parallelGroupId) {
-            return {
-              ...dto,
-              isParallel: false,
-              parallelGroupId: null,
-              isSequenceLocked: dto.isTerminal,
-            };
-          }
-          return dto;
-        });
-      if (unlinked.length > 0) {
-        await stageRepository.persistSequenceBatch(normalizeStageSequences(unlinked), session);
+      const remainingDtos = remainingDocs.map((doc) => toStageDto(doc));
+      if (remainingDtos.length > 0) {
+        await stageRepository.persistSequenceBatch(normalizeStageSequences(remainingDtos), session);
       }
 
       await roleRepository.removePermissions(

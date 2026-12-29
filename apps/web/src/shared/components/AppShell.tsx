@@ -1,4 +1,8 @@
-import { PERMISSIONS } from '@sanolet/contracts';
+import {
+  getProcessReadPermission,
+  getProcessUpdatePermission,
+  PERMISSIONS,
+} from '@sanolet/contracts';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
   Boxes,
@@ -20,6 +24,7 @@ import { useAuth, usePermission } from '@/features/auth/hooks/useAuth';
 import { useStageOverdueMap } from '@/features/dashboard/hooks/useDashboardSummary';
 import { useStages } from '@/features/workflow/hooks/useStages';
 import { BrandLockup, BrandLogoMark } from '@/shared/components/BrandLogo';
+import { useToast } from '@/shared/components/ui/Toast';
 import { cn, STAGE_COLOR_STYLES } from '@/shared/lib/utils';
 
 function BrandMark() {
@@ -40,6 +45,7 @@ const SidebarContent = memo(function SidebarContent({
   onToggleCollapse,
 }: SidebarContentProps) {
   const { user, can, logoutMutation } = useAuth();
+  const { toast } = useToast();
   const location = useLocation();
   const navigate = useNavigate();
   const stageOverdueMap = useStageOverdueMap();
@@ -52,21 +58,23 @@ const SidebarContent = memo(function SidebarContent({
   const canReadProductMaster = usePermission(PERMISSIONS.PRODUCT_MASTER_READ);
   const canManageProductMaster = usePermission(PERMISSIONS.PRODUCT_MASTER_MANAGE);
 
-  const stagesQuery = useStages(
-    Boolean(user) && (canReadDashboard || canReadOrders || canReadWorkflow),
-  );
+  const stagesQuery = useStages(Boolean(user));
 
   const visibleStepGroups = useMemo(() => {
+    const canSeeAllProcesses = can('*') || canManageWorkflow;
     return stagesQuery.stepGroups
       .map((group) => ({
         ...group,
         stages: group.stages.filter(
           (stage) =>
-            stage.showInSidebar && (can(stage.requiredPermission) || can(PERMISSIONS.ORDERS_READ)),
+            stage.showInSidebar &&
+            (canSeeAllProcesses ||
+              can(getProcessReadPermission(stage.key)) ||
+              can(getProcessUpdatePermission(stage.key))),
         ),
       }))
       .filter((group) => group.stages.length > 0);
-  }, [stagesQuery.stepGroups, can]);
+  }, [stagesQuery.stepGroups, can, canManageWorkflow]);
 
   const initials = useMemo(() => {
     if (!user?.name) return 'SL';
@@ -84,8 +92,12 @@ const SidebarContent = memo(function SidebarContent({
   }, [location.pathname, location.search]);
 
   const handleLogout = useCallback(() => {
-    logoutMutation.mutate();
-  }, [logoutMutation]);
+    logoutMutation.mutate(undefined, {
+      onSuccess: () => {
+        toast.info('You have been signed out.');
+      },
+    });
+  }, [logoutMutation, toast]);
 
   return (
     <div className="flex h-full flex-col border-r border-border-subtle bg-surface">
@@ -245,7 +257,10 @@ const SidebarContent = memo(function SidebarContent({
                         !collapsed &&
                         !stage.isTerminal &&
                         overdueCount > 0 &&
-                        (can('*') || can(stage.requiredPermission));
+                        (can('*') ||
+                          canManageWorkflow ||
+                          can(getProcessReadPermission(stage.key)) ||
+                          can(getProcessUpdatePermission(stage.key)));
                       return (
                         <div key={stage.id} className="flex items-center gap-1">
                           <NavLink
@@ -302,7 +317,10 @@ const SidebarContent = memo(function SidebarContent({
                 !collapsed &&
                 !stage.isTerminal &&
                 overdueCount > 0 &&
-                (can('*') || can(stage.requiredPermission));
+                (can('*') ||
+                  canManageWorkflow ||
+                  can(getProcessReadPermission(stage.key)) ||
+                  can(getProcessUpdatePermission(stage.key)));
               return (
                 <div key={stage.id} className="flex items-center gap-1">
                   <NavLink

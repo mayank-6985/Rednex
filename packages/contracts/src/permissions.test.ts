@@ -5,10 +5,13 @@ import {
   PermissionSchema,
   buildFullPermissionCatalog,
   buildProcessPermissionGroup,
+  getAccessibleProcessKeys,
   getProcessReadPermission,
   getProcessUpdatePermission,
   resolveEffectivePermissions,
   hasPermission,
+  hasProcessReadAccess,
+  hasProcessUpdateAccess,
   hasAllPermissions,
   humanizeLabel,
   humanizePermission,
@@ -76,9 +79,23 @@ describe('permissions contracts & RBAC resolution', () => {
     ]);
   });
 
-  it('exposes catalog groups without audit:read and humanizes raw labels and permissions', () => {
+  it('resolves process read access from either :read or :update permissions and cleans stale catalog entries', () => {
+    const updateOnlySet = resolveEffectivePermissions(['granulation:update'], true);
+    expect(hasProcessReadAccess(updateOnlySet, 'granulation')).toBe(true);
+    expect(hasProcessUpdateAccess(updateOnlySet, 'granulation')).toBe(true);
+    expect(hasProcessReadAccess(updateOnlySet, 'coating')).toBe(false);
+
+    const accessible = getAccessibleProcessKeys(updateOnlySet, [
+      { key: 'granulation', isActive: true },
+      { key: 'archived_granulation', isActive: false },
+      { key: 'coating', isActive: true },
+    ]);
+    expect(accessible).toEqual(['granulation']);
+
     const allCodes = PERMISSION_CATALOG.flatMap((g) => g.items.map((i) => i.code));
     expect(allCodes).not.toContain('audit:read');
+    expect(allCodes).not.toContain('standard_master:read');
+    expect(allCodes).not.toContain('standard_master:manage');
     expect(humanizeLabel('PM_SUPPLY')).toBe('PM Supply');
     expect(humanizeLabel('STAGE_PARALLEL_TOGGLE')).toBe('Stage Parallel Toggle');
     expect(humanizePermission(PERMISSIONS.WORKFLOW_MANAGE)).toBe('Manage Workflow');

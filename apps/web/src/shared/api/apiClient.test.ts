@@ -2,11 +2,19 @@ import { http, HttpResponse, delay } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { server } from '@/tests/msw/server';
-import { ApiError, apiRequest, configureApiClient, setCsrfToken } from './apiClient';
+import {
+  ApiError,
+  apiRequest,
+  clearAuthTokens,
+  configureApiClient,
+  setCsrfToken,
+  setSessionToken,
+} from './apiClient';
 
 describe('apiClient', () => {
   beforeEach(() => {
-    setCsrfToken(null);
+    window.sessionStorage.clear();
+    clearAuthTokens();
     configureApiClient({ onUnauthorized: undefined, baseUrl: '', timeoutMs: 5000 });
   });
 
@@ -138,5 +146,41 @@ describe('apiClient', () => {
     });
     controller.abort();
     await expect(promise).rejects.toThrow();
+  });
+
+  it('persists sessionToken/csrfToken in sessionStorage, sends Bearer header when set, and wipes both on 401', async () => {
+    let capturedAuth: string | null = null;
+    server.use(
+      http.get('/api/mobile-check', ({ request }) => {
+        capturedAuth = request.headers.get('authorization');
+        return HttpResponse.json({ success: true, data: { ok: true } });
+      }),
+    );
+
+    setCsrfToken('mobile-csrf');
+    setSessionToken('mobile-session-token');
+    expect(window.sessionStorage.getItem('snl.csrfToken')).toBe('mobile-csrf');
+    expect(window.sessionStorage.getItem('snl.sessionToken')).toBe('mobile-session-token');
+
+    await apiRequest('/api/mobile-check', { schema: z.object({ ok: z.boolean() }) });
+    expect(capturedAuth).toBe('Bearer mobile-session-token');
+
+    // Global 401 wipes persisted tokens so stale Bearer tokens are never reused
+    const onUnauthorized = vi.fn();
+    configureApiClient({ onUnauthorized });
+    server.use(
+      http.get('/api/mobile-expired', () =>
+        HttpResponse.json(
+          { success: false, error: { code: 'UNAUTHORIZED', message: 'Expired.' } },
+          { status: 401 },
+        ),
+      ),
+    );
+    await expect(apiRequest('/api/mobile-expired', { schema: z.unknown() })).rejects.toBeInstanceOf(
+      ApiError,
+    );
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(window.sessionStorage.getItem('snl.csrfToken')).toBeNull();
+    expect(window.sessionStorage.getItem('snl.sessionToken')).toBeNull();
   });
 });

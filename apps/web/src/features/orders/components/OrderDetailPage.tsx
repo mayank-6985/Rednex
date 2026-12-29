@@ -20,6 +20,7 @@ import {
   DialogTitle,
 } from '@/shared/components/ui/Dialog';
 import { Badge, Card, Input, Select, Skeleton } from '@/shared/components/ui/primitives';
+import { useToast } from '@/shared/components/ui/Toast';
 import {
   BADGE_TONE_STYLES,
   cn,
@@ -61,6 +62,7 @@ const HISTORY_LABEL_MAP: Record<string, string> = {
 
 export function OrderDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const { toast } = useToast();
   const { user, isLoading: authLoading } = useAuth();
   const canUpdateOrder = usePermission(PERMISSIONS.ORDERS_UPDATE);
   const canCancelOrder = usePermission(PERMISSIONS.ORDERS_CANCEL);
@@ -72,9 +74,6 @@ export function OrderDetailPage() {
   const cancelMutation = useCancelOrder(id ?? '');
   const commentMutation = useAddOrderComment(id ?? '');
 
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
-    null,
-  );
   const [commentBody, setCommentBody] = useState('');
   const [commentError, setCommentError] = useState<string | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -155,13 +154,17 @@ export function OrderDetailPage() {
         {
           onSuccess: () => {
             setFlowOpen(false);
-            setFeedback({ type: 'success', text: 'Order process flow updated.' });
+            toast.success('Order process flow updated.');
           },
-          onError: (err) => setFlowError(mapErrorMessage(err)),
+          onError: (err) => {
+            const msg = mapErrorMessage(err);
+            setFlowError(msg);
+            toast.error(msg);
+          },
         },
       );
     },
-    [flowDraft, order, updateFlowMutation],
+    [flowDraft, order, updateFlowMutation, toast],
   );
 
   const handleSendComment = useCallback(
@@ -178,13 +181,17 @@ export function OrderDetailPage() {
         {
           onSuccess: () => {
             setCommentBody('');
-            setFeedback({ type: 'success', text: 'Comment posted.' });
+            toast.success('Comment posted.');
           },
-          onError: (err) => setCommentError(mapErrorMessage(err)),
+          onError: (err) => {
+            const msg = mapErrorMessage(err);
+            setCommentError(msg);
+            toast.error(msg);
+          },
         },
       );
     },
-    [commentBody, commentMutation],
+    [commentBody, commentMutation, toast],
   );
 
   const handleConfirmCancel = useCallback(
@@ -196,15 +203,15 @@ export function OrderDetailPage() {
           onSuccess: () => {
             setCancelOpen(false);
             setCancelReason('');
-            setFeedback({ type: 'success', text: 'Order cancelled.' });
+            toast.success('Order cancelled.');
           },
           onError: (err) => {
-            setFeedback({ type: 'error', text: mapErrorMessage(err) });
+            toast.error(mapErrorMessage(err));
           },
         },
       );
     },
-    [cancelMutation, cancelReason],
+    [cancelMutation, cancelReason, toast],
   );
 
   const handleSaveEdit = useCallback(
@@ -237,13 +244,17 @@ export function OrderDetailPage() {
         {
           onSuccess: () => {
             setEditOpen(false);
-            setFeedback({ type: 'success', text: 'Order details updated.' });
+            toast.success('Order details updated.');
           },
-          onError: (err) => setEditError(mapErrorMessage(err)),
+          onError: (err) => {
+            const msg = mapErrorMessage(err);
+            setEditError(msg);
+            toast.error(msg);
+          },
         },
       );
     },
-    [order, editForm, updateOrderMutation],
+    [order, editForm, updateOrderMutation, toast],
   );
 
   if (authLoading || orderQuery.isLoading) {
@@ -330,20 +341,6 @@ export function OrderDetailPage() {
           </Button>
         )}
       </div>
-
-      {feedback && (
-        <div
-          role={feedback.type === 'error' ? 'alert' : 'status'}
-          className={cn(
-            'rounded-xl border px-4 py-3 text-sm font-medium',
-            feedback.type === 'error'
-              ? 'border-danger-border bg-danger-soft text-danger'
-              : 'border-primary-border bg-primary-soft text-primary',
-          )}
-        >
-          {feedback.text}
-        </div>
-      )}
 
       <Card className="space-y-3 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -582,10 +579,7 @@ export function OrderDetailPage() {
             {order.brandSnapshot && <BrandSnapshotGrid snapshot={order.brandSnapshot} />}
           </Card>
 
-          <StageProcessCards
-            order={order}
-            onFeedback={(msg) => setFeedback({ type: 'success', text: msg })}
-          />
+          <StageProcessCards order={order} onFeedback={(msg) => toast.success(msg)} />
 
           <Card className="p-5 sm:p-6">
             <h2 className="text-base font-bold text-ink">History</h2>

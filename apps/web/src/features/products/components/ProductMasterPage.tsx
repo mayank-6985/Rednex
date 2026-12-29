@@ -20,8 +20,9 @@ import {
   DialogTitle,
 } from '@/shared/components/ui/Dialog';
 import { Badge, Card, Input, Select, Skeleton } from '@/shared/components/ui/primitives';
+import { useToast } from '@/shared/components/ui/Toast';
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue';
-import { BADGE_TONE_STYLES, cn, mapErrorMessage } from '@/shared/lib/utils';
+import { BADGE_TONE_STYLES, mapErrorMessage } from '@/shared/lib/utils';
 import { useProducts, useUpdateProductStatus } from '../hooks/useProducts';
 import { PackingSummaryCard, TabletShapeSummaryCard } from './ProductSpecSubSections';
 
@@ -141,6 +142,7 @@ const ProductRow = memo(function ProductRow({
 
 export function ProductMasterPage() {
   const { user, isLoading: authLoading } = useAuth();
+  const { toast } = useToast();
   const canRead = usePermission(PERMISSIONS.PRODUCT_MASTER_READ);
   const canManage = usePermission(PERMISSIONS.PRODUCT_MASTER_MANAGE);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -178,9 +180,6 @@ export function ProductMasterPage() {
   const statusMutation = useUpdateProductStatus();
 
   const [viewingProduct, setViewingProduct] = useState<ProductBrandDto | null>(null);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
-    null,
-  );
 
   const updateParam = useCallback(
     (key: string, value: string | undefined) => {
@@ -204,18 +203,15 @@ export function ProductMasterPage() {
         { id: product.id, status: nextStatus },
         {
           onSuccess: (updated) => {
-            setFeedback({
-              type: 'success',
-              text: `${displayTitle(updated)} is now ${updated.status}.`,
-            });
+            toast.success(`${displayTitle(updated)} is now ${updated.status}.`);
           },
           onError: (err) => {
-            setFeedback({ type: 'error', text: mapErrorMessage(err) });
+            toast.error(mapErrorMessage(err));
           },
         },
       );
     },
-    [statusMutation],
+    [statusMutation, toast],
   );
 
   const columns = useMemo<ColumnDef<ProductBrandDto>[]>(
@@ -283,20 +279,6 @@ export function ProductMasterPage() {
           </Link>
         )}
       </div>
-
-      {feedback && (
-        <div
-          role={feedback.type === 'error' ? 'alert' : 'status'}
-          className={cn(
-            'rounded-xl border px-4 py-3 text-sm font-medium',
-            feedback.type === 'error'
-              ? 'border-danger-border bg-danger-soft text-danger'
-              : 'border-primary-border bg-primary-soft text-primary',
-          )}
-        >
-          {feedback.text}
-        </div>
-      )}
 
       <Card className="overflow-hidden">
         <div className="flex flex-col gap-3 border-b border-border-subtle p-4 lg:flex-row lg:items-center lg:justify-between lg:p-5">

@@ -3,6 +3,7 @@ import { render, type RenderOptions } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '@/features/auth/hooks/useAuth';
+import { ToastProvider } from '@/shared/components/ui/Toast';
 
 export function createTestQueryClient(): QueryClient {
   return new QueryClient({
@@ -23,11 +24,13 @@ export function renderWithProviders(ui: ReactElement, options: ProviderOptions =
 
   function Wrapper({ children }: { children: ReactNode }) {
     return (
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={[route]}>
-          <AuthProvider>{children}</AuthProvider>
-        </MemoryRouter>
-      </QueryClientProvider>
+      <ToastProvider>
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[route]}>
+            <AuthProvider>{children}</AuthProvider>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </ToastProvider>
     );
   }
 

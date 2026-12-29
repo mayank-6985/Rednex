@@ -81,6 +81,8 @@ function makeReq(
     method?: string;
     body?: unknown;
     auth?: SessionAuth | null;
+    bearerToken?: string | null;
+    omitCookie?: boolean;
     origin?: string | null;
     csrfOverride?: string | null;
   } = {},
@@ -96,8 +98,13 @@ function makeReq(
     headers['Content-Type'] = 'application/json';
   }
   if (options.auth) {
-    headers.Cookie = options.auth.cookie;
+    if (!options.omitCookie && options.auth.cookie) {
+      headers.Cookie = options.auth.cookie;
+    }
     headers['X-CSRF-Token'] = options.csrfOverride ?? options.auth.csrfToken;
+  }
+  if (options.bearerToken) {
+    headers.Authorization = `Bearer ${options.bearerToken}`;
   }
   return new Request(url, {
     method: options.method ?? 'GET',
@@ -461,6 +468,109 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
 
     const noCookie = await meGet(makeReq('http://127.0.0.1:3001/api/auth/me'), emptyCtx);
     expect(noCookie.status).toBe(401);
+
+    // Same-site default (COOKIE_SAME_SITE=lax) must NOT expose sessionToken in JSON
+    const laxLoginRes = await loginPost(
+      makeReq('http://127.0.0.1:3001/api/auth/login', {
+        method: 'POST',
+        body: { email: 'admin@sanolet.com', password: 'AdminPassword1!' },
+      }),
+    );
+    const laxLoginParsed = AuthSessionDtoSchema.parse(
+      ((await laxLoginRes.json()) as { data: unknown }).data,
+    );
+    expect(laxLoginParsed.sessionToken).toBeUndefined();
+
+    // Cross-site mode (COOKIE_SAME_SITE=none) issues opaque sessionToken and authenticates Bearer without cookies
+    const prevSameSite = process.env.COOKIE_SAME_SITE;
+    const prevSecure = process.env.COOKIE_SECURE;
+    try {
+      process.env.COOKIE_SAME_SITE = 'none';
+      process.env.COOKIE_SECURE = 'true';
+      resetEnvCache();
+
+      const crossLoginRes = await loginPost(
+        makeReq('http://127.0.0.1:3001/api/auth/login', {
+          method: 'POST',
+          body: { email: 'admin@sanolet.com', password: 'AdminPassword1!' },
+        }),
+      );
+      expect(crossLoginRes.status).toBe(200);
+      expect(crossLoginRes.headers.get('set-cookie')).toContain('SameSite=None');
+      expect(crossLoginRes.headers.get('access-control-allow-headers')).toContain('Authorization');
+      const crossSession = AuthSessionDtoSchema.parse(
+        ((await crossLoginRes.json()) as { data: unknown }).data,
+      );
+      expect(crossSession.sessionToken).toBeTruthy();
+
+      const bearerAuth: SessionAuth = {
+        cookie: '',
+        csrfToken: crossSession.csrfToken,
+        userId: crossSession.user.id,
+      };
+
+      // Simulated mobile browser that blocks cross-site cookies still succeeds on GET and mutations via Bearer + CSRF
+      const mobileMeRes = await meGet(
+        makeReq('http://127.0.0.1:3001/api/auth/me', {
+          auth: bearerAuth,
+          omitCookie: true,
+          bearerToken: crossSession.sessionToken,
+        }),
+        emptyCtx,
+      );
+      expect(mobileMeRes.status).toBe(200);
+
+      const mobileDashRes = await dashboardGet(
+        makeReq('http://127.0.0.1:3001/api/dashboard/summary?plant=All', {
+          auth: bearerAuth,
+          omitCookie: true,
+          bearerToken: crossSession.sessionToken,
+        }),
+        emptyCtx,
+      );
+      expect(mobileDashRes.status).toBe(200);
+
+      // Mutations still require valid X-CSRF-Token even when Bearer token is present
+      const badBearerCsrf = await stagesPost(
+        makeReq('http://127.0.0.1:3001/api/stages', {
+          method: 'POST',
+          auth: bearerAuth,
+          omitCookie: true,
+          bearerToken: crossSession.sessionToken,
+          csrfOverride: 'wrong-csrf',
+          body: { label: 'Blocked Step', description: '', colorToken: 'teal', targetDays: 3 },
+        }),
+        emptyCtx,
+      );
+      expect(badBearerCsrf.status).toBe(403);
+
+      // Logout via Bearer revokes the DB session immediately
+      const mobileLogout = await logoutPost(
+        makeReq('http://127.0.0.1:3001/api/auth/logout', {
+          method: 'POST',
+          auth: bearerAuth,
+          omitCookie: true,
+          bearerToken: crossSession.sessionToken,
+        }),
+      );
+      expect(mobileLogout.status).toBe(200);
+
+      const mobileMeAfterLogout = await meGet(
+        makeReq('http://127.0.0.1:3001/api/auth/me', {
+          auth: bearerAuth,
+          omitCookie: true,
+          bearerToken: crossSession.sessionToken,
+        }),
+        emptyCtx,
+      );
+      expect(mobileMeAfterLogout.status).toBe(401);
+    } finally {
+      if (prevSameSite === undefined) delete process.env.COOKIE_SAME_SITE;
+      else process.env.COOKIE_SAME_SITE = prevSameSite;
+      if (prevSecure === undefined) delete process.env.COOKIE_SECURE;
+      else process.env.COOKIE_SECURE = prevSecure;
+      resetEnvCache();
+    }
   });
 
   it('computes dashboard $facet aggregation, locks plant scope, escapes regex, and denies Daily Reporter', async () => {
@@ -935,6 +1045,88 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
         ).data,
       );
     expect(afterDelPaired.find((s) => s.id === partnerStage.id)?.parallelGroupId).toBeNull();
+
+    // Supports 3+ stages in parallel & preserves remaining 2 when 1 is archived or deleted
+    const activeThree = afterDelPaired.filter((s) => s.isActive && !s.isTerminal);
+    expect(activeThree.length).toBeGreaterThanOrEqual(4);
+    const secondStage = activeThree[1]!;
+    const thirdStage = activeThree[2]!;
+    const fourthStage = activeThree[3]!;
+
+    const p2 = await stageParallelPatch(
+      makeReq(`http://127.0.0.1:3001/api/stages/${secondStage.id}/parallel`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { isParallel: true },
+      }),
+      { params: Promise.resolve({ id: secondStage.id }) },
+    );
+    expect(p2.status).toBe(200);
+    const p3 = await stageParallelPatch(
+      makeReq(`http://127.0.0.1:3001/api/stages/${thirdStage.id}/parallel`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { isParallel: true },
+      }),
+      { params: Promise.resolve({ id: thirdStage.id }) },
+    );
+    expect(p3.status).toBe(200);
+    const threeGroupList = z
+      .array(StageDefinitionDtoSchema)
+      .parse(((await p3.json()) as { data: unknown }).data);
+    const grpId = threeGroupList.find((s) => s.id === activeThree[0]!.id)?.parallelGroupId;
+    expect(grpId).toBeTruthy();
+    expect(threeGroupList.find((s) => s.id === secondStage.id)?.parallelGroupId).toBe(grpId);
+    expect(threeGroupList.find((s) => s.id === thirdStage.id)?.parallelGroupId).toBe(grpId);
+
+    // Deleting 3rd stage from 3-way parallel group keeps 1st & 2nd paired together
+    const delThirdRes = await stageDelete(
+      makeReq(`http://127.0.0.1:3001/api/stages/${thirdStage.id}`, {
+        method: 'DELETE',
+        auth: admin,
+      }),
+      { params: Promise.resolve({ id: thirdStage.id }) },
+    );
+    expect(delThirdRes.status).toBe(200);
+    const afterDelThird = z
+      .array(StageDefinitionDtoSchema)
+      .parse(
+        (
+          (await (
+            await stagesGet(makeReq('http://127.0.0.1:3001/api/stages', { auth: admin }), emptyCtx)
+          ).json()) as { data: unknown }
+        ).data,
+      );
+    expect(afterDelThird.find((s) => s.id === secondStage.id)?.isParallel).toBe(true);
+    expect(afterDelThird.find((s) => s.id === activeThree[0]!.id)?.isParallel).toBe(true);
+
+    // Add 4th stage into parallel to form 3-way again, then archive 4th -> 1st & 2nd remain paired!
+    const p3Again = await stageParallelPatch(
+      makeReq(`http://127.0.0.1:3001/api/stages/${fourthStage.id}/parallel`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { isParallel: true },
+      }),
+      { params: Promise.resolve({ id: fourthStage.id }) },
+    );
+    expect(p3Again.status).toBe(200);
+    const currentFourth = z
+      .array(StageDefinitionDtoSchema)
+      .parse(((await p3Again.json()) as { data: unknown }).data)
+      .find((s) => s.id === fourthStage.id)!;
+    const archFourthRes = await stagePatch(
+      makeReq(`http://127.0.0.1:3001/api/stages/${fourthStage.id}`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { isActive: false, version: currentFourth.version },
+      }),
+      { params: Promise.resolve({ id: fourthStage.id }) },
+    );
+    expect(archFourthRes.status).toBe(200);
+    const afterArchFourth = z
+      .array(StageDefinitionDtoSchema)
+      .parse(((await archFourthRes.json()) as { data: unknown }).data);
+    expect(afterArchFourth.find((s) => s.id === secondStage.id)?.isParallel).toBe(true);
   });
 
   it('enforces user lifecycle, E11000 race, optimistic concurrency, last-admin, self-demotion, session revocation, and no leaked internals', async () => {

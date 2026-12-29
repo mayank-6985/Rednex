@@ -145,15 +145,36 @@ test.describe('Sanolet full-stack E2E (real Next.js API + MongoMemoryReplSet + V
     await deleteDialog.getByRole('button', { name: /archive instead/i }).click();
     await expect(page.getByTestId('archived-stage-intake_check')).toBeVisible();
 
-    // 3b. Per-Order Dynamic Process Flow: multiple custom steps, skip step, parallel execution, active edit
+    // 3b. Per-Order Dynamic Process Flow: multiple custom steps, 3-way parallel in Process Builder, Save days toast, skip step, parallel execution, active edit
     for (const procName of ['QA Review', 'Artwork Spec', 'Packing Check']) {
       await page.getByRole('button', { name: 'Create Process', exact: true }).click();
       dialog = page.getByRole('dialog');
       await dialog.getByLabel(/process name/i).fill(procName);
+      if (procName === 'QA Review') {
+        await dialog.getByLabel(/access for qa/i).selectOption('update');
+      }
       await dialog.getByRole('button', { name: /^create process$/i }).click();
       const procKey = procName.toLowerCase().replaceAll(' ', '_');
       await expect(page.getByTestId(`stage-row-${procKey}`)).toBeVisible();
     }
+
+    // Update completion days inline & verify popup toast notification
+    const qaDaysInput = page.getByRole('spinbutton', { name: /completion days for qa review/i });
+    await qaDaysInput.fill('4');
+    await page.getByRole('button', { name: /save days for qa review/i }).click();
+    await expect(page.getByRole('status')).toContainText(/updated completion days for qa review/i);
+
+    // Pair 3 processes in parallel in Process Builder (QA Review + Artwork Spec + Packing Check), then uncheck all cleanly
+    await page.getByRole('checkbox', { name: /mark artwork spec parallel with previous/i }).click();
+    await page
+      .getByRole('checkbox', { name: /mark packing check parallel with previous/i })
+      .click();
+    await expect(page.getByText(/3 parallel processes/i)).toBeVisible();
+    await page
+      .getByRole('checkbox', { name: /mark packing check parallel with previous/i })
+      .click();
+    await page.getByRole('checkbox', { name: /mark artwork spec parallel with previous/i }).click();
+    await expect(page.getByText(/parallel processes/i)).toHaveCount(0);
 
     await page.getByRole('link', { name: 'New Order', exact: true }).click();
     await page.getByLabel(/Select plant/i).selectOption('General');
@@ -217,7 +238,10 @@ test.describe('Sanolet full-stack E2E (real Next.js API + MongoMemoryReplSet + V
     await page.setViewportSize({ width: 1280, height: 800 });
 
     // 4. User lifecycle: Create -> Forced Password Change -> Denied /users -> Admin Role Change -> Deactivate
-    await page.getByRole('link', { name: 'Users & Roles', exact: true }).click();
+    const usersLink = page.getByRole('link', { name: 'Users & Roles', exact: true });
+    await expect(usersLink).toBeVisible();
+    await usersLink.click();
+    await expect(page).toHaveURL(/\/users$/);
     await page.getByRole('button', { name: 'New User' }).click();
     const userDialog = page.getByRole('dialog');
     await userDialog.getByLabel('Full name').fill('Dr. E2E Tester');

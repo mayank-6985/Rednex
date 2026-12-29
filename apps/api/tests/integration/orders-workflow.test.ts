@@ -1391,4 +1391,227 @@ describe('Sales Orders CRUD, dynamic process forms, RBAC isolation, rate strippi
       ).status,
     ).toBe(409);
   });
+
+  it('supports 3-way parallel per-order execution and scopes dynamic process-only roles without orders:read or dashboard:read', async () => {
+    const admin = await loginAs('admin@sanolet.com', 'AdminPassword1!');
+    await setupDynamicProcesses(admin);
+
+    // Create a 3rd dynamic step so we can run 3 concurrent processes per order
+    const stepPack = await stagesPost(
+      makeReq('http://127.0.0.1:3001/api/stages', {
+        method: 'POST',
+        auth: admin,
+        body: {
+          label: 'Packing Prep',
+          description: 'Secondary packing check',
+          colorToken: 'indigo',
+          targetDays: 4,
+          isTerminal: false,
+          showInSidebar: true,
+          fields: [{ key: 'box_ok', label: 'Boxes OK', type: 'boolean', required: true }],
+        },
+      }),
+      emptyCtx,
+    );
+    expect(stepPack.status).toBe(201);
+
+    // Create a dynamic process-only role holding ONLY quality_release:update (NO :read, NO orders:read, NO dashboard:read!)
+    const qualityOpRole = await RoleModel.create({
+      key: 'quality_operator',
+      name: 'Quality Operator',
+      description: 'Dynamic process-only role',
+      isSystem: false,
+      permissions: ['quality_release:update'],
+    });
+    const qcUser = await UserModel.findOne({ email: 'rajesh.mehta@sanolet.com' });
+    qcUser!.roleId = qualityOpRole._id;
+    qcUser!.plantScope = 'General';
+    await qcUser!.save();
+    invalidatePermissionCache();
+    const qualityOp = await loginAs('rajesh.mehta@sanolet.com', 'QcPassword1!');
+
+    const prodRes = await productsGet(
+      makeReq('http://127.0.0.1:3001/api/products?plant=General&productType=Tablet', {
+        auth: admin,
+      }),
+      emptyCtx,
+    );
+    const wellmet = z
+      .array(ProductBrandDtoSchema)
+      .parse(((await prodRes.json()) as { data: unknown }).data)[0]!;
+
+    // Order C: 3-way parallel (intake_review || quality_release || packing_prep) -> final_dispatch
+    const orderCRes = await ordersPost(
+      makeReq('http://127.0.0.1:3001/api/orders', {
+        method: 'POST',
+        auth: admin,
+        body: {
+          plant: 'General',
+          productType: 'Tablet',
+          orderDate: '2026-12-15',
+          partyName: 'Tri-Parallel Exports',
+          productId: wellmet.id,
+          qtyBox: 100,
+          qtyStrip: 1000,
+          qtyNos: 10000,
+          shelfLifeMonths: 36,
+          processFlow: [
+            {
+              stageKey: 'intake_review',
+              isParallel: true,
+              parallelGroupId: 'tri-grp',
+              targetDays: 5,
+            },
+            {
+              stageKey: 'quality_release',
+              isParallel: true,
+              parallelGroupId: 'tri-grp',
+              targetDays: 2,
+            },
+            {
+              stageKey: 'packing_prep',
+              isParallel: true,
+              parallelGroupId: 'tri-grp',
+              targetDays: 4,
+            },
+            { stageKey: 'final_dispatch', isParallel: false, targetDays: null },
+          ],
+        },
+      }),
+      emptyCtx,
+    );
+    expect(orderCRes.status).toBe(201);
+    const orderC = SalesOrderDetailDtoSchema.parse(
+      ((await orderCRes.json()) as { data: unknown }).data,
+    );
+    expect(orderC.activeStageKeys).toEqual(['intake_review', 'quality_release', 'packing_prep']);
+
+    // Order D: omits quality_release completely
+    const orderDRes = await ordersPost(
+      makeReq('http://127.0.0.1:3001/api/orders', {
+        method: 'POST',
+        auth: admin,
+        body: {
+          plant: 'General',
+          productType: 'Tablet',
+          orderDate: '2026-12-15',
+          partyName: 'Excluded From Quality',
+          productId: wellmet.id,
+          qtyBox: 50,
+          qtyStrip: 500,
+          qtyNos: 5000,
+          shelfLifeMonths: 24,
+          processFlow: [
+            { stageKey: 'intake_review', isParallel: false, targetDays: 3 },
+            { stageKey: 'final_dispatch', isParallel: false, targetDays: null },
+          ],
+        },
+      }),
+      emptyCtx,
+    );
+    expect(orderDRes.status).toBe(201);
+    const orderD = SalesOrderDetailDtoSchema.parse(
+      ((await orderDRes.json()) as { data: unknown }).data,
+    );
+
+    // Dynamic process-only user with ONLY quality_release:update:
+    // - Allowed on GET /api/orders (scoped ONLY to orders containing quality_release!)
+    const scopedListRes = await ordersGet(
+      makeReq('http://127.0.0.1:3001/api/orders', { auth: qualityOp }),
+      emptyCtx,
+    );
+    expect(scopedListRes.status).toBe(200);
+    const scopedList = z
+      .array(RecentOrderDtoSchema)
+      .parse(((await scopedListRes.json()) as { data: unknown }).data);
+    expect(scopedList.map((o) => o.id)).toEqual([orderC.id]);
+
+    // - Forbidden when filtering for an unpermitted stage (403)
+    const forbiddenStageList = await ordersGet(
+      makeReq('http://127.0.0.1:3001/api/orders?stage=intake_review', { auth: qualityOp }),
+      emptyCtx,
+    );
+    expect(forbiddenStageList.status).toBe(403);
+
+    // - Allowed on Order C detail and stage update; Forbidden (403) on Order D detail & comment (IDOR block!)
+    const allowedDetailRes = await orderGet(
+      makeReq(`http://127.0.0.1:3001/api/orders/${orderC.id}`, { auth: qualityOp }),
+      { params: Promise.resolve({ id: orderC.id }) },
+    );
+    expect(allowedDetailRes.status).toBe(200);
+    const allowedDetail = SalesOrderDetailDtoSchema.parse(
+      ((await allowedDetailRes.json()) as { data: unknown }).data,
+    );
+    expect(allowedDetail.accessibleStageKeys).toEqual(['quality_release']);
+    expect(allowedDetail.editableStageKeys).toEqual(['quality_release']);
+
+    expect(
+      (
+        await orderGet(
+          makeReq(`http://127.0.0.1:3001/api/orders/${orderD.id}`, { auth: qualityOp }),
+          { params: Promise.resolve({ id: orderD.id }) },
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await orderCommentPost(
+          makeReq(`http://127.0.0.1:3001/api/orders/${orderD.id}/comments`, {
+            method: 'POST',
+            auth: qualityOp,
+            body: { body: 'Unauthorized probe' },
+          }),
+          { params: Promise.resolve({ id: orderD.id }) },
+        )
+      ).status,
+    ).toBe(403);
+
+    // Complete all 3 parallel steps sequentially -> only advances to final_dispatch after 3rd finishes!
+    const done1 = await orderStagePatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${orderC.id}/stages/quality_release`, {
+        method: 'PATCH',
+        auth: qualityOp,
+        body: { mode: 'complete', data: { receive_date: '2026-12-16' } },
+      }),
+      { params: Promise.resolve({ id: orderC.id, stageKey: 'quality_release' }) },
+    );
+    expect(done1.status).toBe(200);
+
+    const done2 = await orderStagePatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${orderC.id}/stages/packing_prep`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { mode: 'complete', data: { box_ok: true } },
+      }),
+      { params: Promise.resolve({ id: orderC.id, stageKey: 'packing_prep' }) },
+    );
+    expect(done2.status).toBe(200);
+    const midC = SalesOrderDetailDtoSchema.parse(((await done2.json()) as { data: unknown }).data);
+    expect(midC.activeStageKeys).toEqual(['intake_review']);
+    expect(midC.stageStatuses.final_dispatch).toBe('upcoming');
+
+    const done3 = await orderStagePatch(
+      makeReq(`http://127.0.0.1:3001/api/orders/${orderC.id}/stages/intake_review`, {
+        method: 'PATCH',
+        auth: admin,
+        body: {
+          mode: 'complete',
+          data: {
+            reviewer: 'Arvind',
+            batch_kg: 50,
+            decision: 'Approve',
+            docs: ['COA'],
+            review_date: '2026-12-16',
+            urgent: false,
+          },
+        },
+      }),
+      { params: Promise.resolve({ id: orderC.id, stageKey: 'intake_review' }) },
+    );
+    expect(done3.status).toBe(200);
+    const finalC = SalesOrderDetailDtoSchema.parse(
+      ((await done3.json()) as { data: unknown }).data,
+    );
+    expect(finalC.activeStageKeys).toEqual(['final_dispatch']);
+  });
 });

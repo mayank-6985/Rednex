@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, expect } from 'vitest';
 import * as axeMatchers from 'vitest-axe/matchers';
+import { clearAuthTokens } from '../shared/api/apiClient';
 import { server } from './msw/server';
 
 expect.extend(axeMatchers);
@@ -47,6 +48,8 @@ if (!Element.prototype.scrollIntoView) {
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 afterEach(() => {
   cleanup();
+  window.sessionStorage.clear();
+  clearAuthTokens();
   server.resetHandlers();
 });
 afterAll(() => server.close());

@@ -31,8 +31,6 @@ export const PERMISSIONS = {
   DAILY_REPORTS_CREATE: 'daily_reports:create',
   PRODUCT_MASTER_READ: 'product_master:read',
   PRODUCT_MASTER_MANAGE: 'product_master:manage',
-  STANDARD_MASTER_READ: 'standard_master:read',
-  STANDARD_MASTER_MANAGE: 'standard_master:manage',
 } as const;
 
 export type KnownPermission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -173,18 +171,6 @@ export const PERMISSION_CATALOG: readonly PermissionCatalogGroup[] = [
         resource: 'product_master',
         action: 'manage',
         label: 'Manage Product Master',
-      },
-      {
-        code: PERMISSIONS.STANDARD_MASTER_READ,
-        resource: 'standard_master',
-        action: 'read',
-        label: 'View Standard Master',
-      },
-      {
-        code: PERMISSIONS.STANDARD_MASTER_MANAGE,
-        resource: 'standard_master',
-        action: 'manage',
-        label: 'Manage Standard Master',
       },
     ],
   },
@@ -332,4 +318,24 @@ export function hasAllPermissions(
   required: readonly string[],
 ): boolean {
   return required.every((perm) => hasPermission(granted, perm));
+}
+
+export function hasProcessReadAccess(granted: ReadonlySet<string>, stageKey: string): boolean {
+  return (
+    hasPermission(granted, getProcessReadPermission(stageKey)) ||
+    hasPermission(granted, getProcessUpdatePermission(stageKey))
+  );
+}
+
+export function hasProcessUpdateAccess(granted: ReadonlySet<string>, stageKey: string): boolean {
+  return hasPermission(granted, getProcessUpdatePermission(stageKey));
+}
+
+export function getAccessibleProcessKeys(
+  granted: ReadonlySet<string>,
+  stages: readonly { key: string; isActive?: boolean }[],
+): string[] {
+  return stages
+    .filter((stage) => stage.isActive !== false && hasProcessReadAccess(granted, stage.key))
+    .map((stage) => stage.key);
 }

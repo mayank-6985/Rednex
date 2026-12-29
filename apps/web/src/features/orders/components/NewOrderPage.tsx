@@ -21,6 +21,7 @@ import { useProducts } from '@/features/products/hooks/useProducts';
 import { useStages } from '@/features/workflow/hooks/useStages';
 import { Button } from '@/shared/components/ui/Button';
 import { Card, Input, Select, Skeleton } from '@/shared/components/ui/primitives';
+import { useToast } from '@/shared/components/ui/Toast';
 import { mapErrorMessage } from '@/shared/lib/utils';
 import { useCreateOrder, useNextOrderNumber } from '../hooks/useOrders';
 import { BrandSnapshotGrid } from './BrandSnapshotGrid';
@@ -66,6 +67,7 @@ function toSnapshotPreview(product: ProductBrandDto): OrderBrandSnapshot {
 
 export function NewOrderPage() {
   const { user, isLoading: authLoading } = useAuth();
+  const { toast } = useToast();
   const canCreate = usePermission(PERMISSIONS.ORDERS_CREATE);
   const canViewRates = usePermission(PERMISSIONS.ORDERS_RATE_READ);
   const navigate = useNavigate();
@@ -86,7 +88,6 @@ export function NewOrderPage() {
   const [shelfLifeMonths, setShelfLifeMonths] = useState<ShelfLifeMonths>(24);
   const [rate, setRate] = useState('');
   const [remarks, setRemarks] = useState('');
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
@@ -192,7 +193,6 @@ export function NewOrderPage() {
   const handleSubmit = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
-      setErrorMessage(null);
       setFieldErrors({});
 
       const rawPayload = {
@@ -225,16 +225,17 @@ export function NewOrderPage() {
           if (!nextErrors[key]) nextErrors[key] = issue.message;
         }
         setFieldErrors(nextErrors);
-        setErrorMessage(parsed.error.issues[0]?.message ?? 'Please review the order details.');
+        toast.error(parsed.error.issues[0]?.message ?? 'Please review the order details.');
         return;
       }
 
       createMutation.mutate(parsed.data, {
         onSuccess: (created) => {
+          toast.success(`Created sales order ${created.orderNo}.`);
           void navigate(`/orders/${created.id}`);
         },
         onError: (err) => {
-          setErrorMessage(mapErrorMessage(err));
+          toast.error(mapErrorMessage(err));
         },
       });
     },
@@ -256,6 +257,7 @@ export function NewOrderPage() {
       processFlow,
       createMutation,
       navigate,
+      toast,
     ],
   );
 
@@ -298,15 +300,6 @@ export function NewOrderPage() {
 
       <Card className="p-5 sm:p-6">
         <form onSubmit={handleSubmit} noValidate className="space-y-5">
-          {errorMessage && (
-            <div
-              role="alert"
-              className="rounded-xl border border-danger-border bg-danger-soft px-4 py-3 text-sm font-medium text-danger"
-            >
-              {errorMessage}
-            </div>
-          )}
-
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="order-plant" className="mb-1.5 block text-xs font-semibold text-ink">

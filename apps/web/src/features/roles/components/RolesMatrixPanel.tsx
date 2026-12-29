@@ -2,12 +2,14 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import {
   type CreateRoleRequest,
   CreateRoleRequestSchema,
+  getProcessReadPermission,
+  getProcessUpdatePermission,
   type PermissionCatalogGroupDto,
   PERMISSIONS,
   type RoleDto,
 } from '@sanolet/contracts';
 import type { z } from 'zod';
-import { AlertCircle, Lock, Plus, Shield } from 'lucide-react';
+import { Lock, Plus, Shield } from 'lucide-react';
 import { memo, useCallback, useMemo, useState } from 'react';
 import { useForm, useWatch, type Control } from 'react-hook-form';
 import { usePermission } from '@/features/auth/hooks/useAuth';
@@ -21,9 +23,33 @@ import {
   DialogTitle,
 } from '@/shared/components/ui/Dialog';
 import { Badge, Card, Input, Skeleton } from '@/shared/components/ui/primitives';
+import { useToast } from '@/shared/components/ui/Toast';
 import { cn, mapErrorMessage } from '@/shared/lib/utils';
 
 type CreateRoleFormInput = z.input<typeof CreateRoleRequestSchema>;
+
+function applyMatrixPermissionChange(
+  current: readonly string[],
+  groupKey: string,
+  resource: string,
+  action: string,
+  code: string,
+  checked: boolean,
+): string[] {
+  const next = new Set(current);
+  if (checked) {
+    next.add(code);
+    if (groupKey === 'processes' && action === 'update') {
+      next.add(getProcessReadPermission(resource));
+    }
+  } else {
+    next.delete(code);
+    if (groupKey === 'processes' && action === 'read') {
+      next.delete(getProcessUpdatePermission(resource));
+    }
+  }
+  return Array.from(next);
+}
 
 const CreateRolePermissionsField = memo(function CreateRolePermissionsField({
   control,
@@ -59,9 +85,14 @@ const CreateRolePermissionsField = memo(function CreateRolePermissionsField({
                     id={id}
                     checked={checked}
                     onCheckedChange={(val) => {
-                      const next = val
-                        ? Array.from(new Set([...watchedPerms, item.code]))
-                        : watchedPerms.filter((p) => p !== item.code);
+                      const next = applyMatrixPermissionChange(
+                        watchedPerms,
+                        group.groupKey,
+                        item.resource,
+                        item.action,
+                        item.code,
+                        val === true,
+                      );
                       onChange(next);
                     }}
                   />
@@ -77,6 +108,7 @@ const CreateRolePermissionsField = memo(function CreateRolePermissionsField({
 });
 
 export function RolesMatrixPanel() {
+  const { toast } = useToast();
   const canManageRoles = usePermission(PERMISSIONS.ROLES_MANAGE);
   const rolesQuery = useRoles(true);
   const catalogQuery = usePermissionCatalog(true);
@@ -85,9 +117,6 @@ export function RolesMatrixPanel() {
 
   const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
-    null,
-  );
   const [draftPerms, setDraftPerms] = useState<string[] | null>(null);
 
   const roles = useMemo(() => rolesQuery.data ?? [], [rolesQuery.data]);
@@ -107,30 +136,25 @@ export function RolesMatrixPanel() {
   const selectRole = useCallback((role: RoleDto) => {
     setSelectedRoleId(role.id);
     setDraftPerms(null);
-    setFeedback(null);
   }, []);
 
   const isAdminProtected = activeRole?.isSystem && activeRole.key === 'admin';
 
   const handleTogglePermission = useCallback(
-    (code: string, checked: boolean) => {
+    (groupKey: string, resource: string, action: string, code: string, checked: boolean) => {
       if (!activeRole || isAdminProtected || !canManageRoles) return;
-      const next = new Set(
+      const base =
         selectedRoleId === activeRole.id && draftPerms !== null
           ? draftPerms
-          : activeRole.permissions,
-      );
-      if (checked) next.add(code);
-      else next.delete(code);
+          : activeRole.permissions;
       setSelectedRoleId(activeRole.id);
-      setDraftPerms(Array.from(next));
+      setDraftPerms(applyMatrixPermissionChange(base, groupKey, resource, action, code, checked));
     },
     [activeRole, isAdminProtected, canManageRoles, selectedRoleId, draftPerms],
   );
 
   const handleSaveRole = () => {
     if (!activeRole || isAdminProtected) return;
-    setFeedback(null);
     updateRoleMutation.mutate(
       {
         roleId: activeRole.id,
@@ -142,9 +166,9 @@ export function RolesMatrixPanel() {
       {
         onSuccess: (updated) => {
           setDraftPerms(updated.permissions);
-          setFeedback({ type: 'success', text: `Saved permissions for ${updated.name}.` });
+          toast.success(`Saved permissions for ${updated.name}.`);
         },
-        onError: (err) => setFeedback({ type: 'error', text: mapErrorMessage(err) }),
+        onError: (err) => toast.error(mapErrorMessage(err)),
       },
     );
   };
@@ -168,9 +192,9 @@ export function RolesMatrixPanel() {
         form.reset();
         setSelectedRoleId(created.id);
         setDraftPerms(created.permissions);
-        setFeedback({ type: 'success', text: `Created custom role "${created.name}".` });
+        toast.success(`Created custom role "${created.name}".`);
       },
-      onError: (err) => setFeedback({ type: 'error', text: mapErrorMessage(err) }),
+      onError: (err) => toast.error(mapErrorMessage(err)),
     });
   };
 
@@ -199,21 +223,6 @@ export function RolesMatrixPanel() {
         )}
       </div>
 
-      {feedback && (
-        <div
-          role={feedback.type === 'error' ? 'alert' : 'status'}
-          className={cn(
-            'animate-[snl-enter_200ms_ease-out] flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
-            feedback.type === 'error'
-              ? 'border-danger-border bg-danger-soft text-danger'
-              : 'border-primary-border bg-primary-soft text-primary',
-          )}
-        >
-          {feedback.type === 'error' && <AlertCircle className="h-4 w-4 shrink-0" />}
-          <span>{feedback.text}</span>
-        </div>
-      )}
-
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <Card className="p-3 lg:col-span-4 space-y-1.5">
           {roles.map((role) => {
@@ -233,7 +242,10 @@ export function RolesMatrixPanel() {
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold">{role.name}</p>
                   <p className="text-xs text-ink-subtle">
-                    {role.userCount ?? 0} {role.userCount === 1 ? 'user' : 'users'}
+                    {role.userCount ?? 0} {role.userCount === 1 ? 'user' : 'users'} &middot;{' '}
+                    {role.permissions.includes('*')
+                      ? 'All permissions'
+                      : `${role.permissions.length} perms`}
                   </p>
                 </div>
                 {role.isSystem && (
@@ -272,6 +284,12 @@ export function RolesMatrixPanel() {
               </div>
 
               <div className="space-y-5">
+                {!catalog.some((g) => g.groupKey === 'processes') && (
+                  <p className="rounded-xl border border-dashed border-border-subtle bg-surface-subtle/40 px-3.5 py-2.5 text-xs text-ink-muted">
+                    No active processes configured yet. Processes created in Process Builder appear
+                    here automatically with per-stage View and Update permissions.
+                  </p>
+                )}
                 {catalog.map((group) => (
                   <div key={group.groupKey} className="space-y-2.5">
                     <h4 className="text-xs font-semibold uppercase tracking-wider text-ink-subtle">
@@ -292,7 +310,13 @@ export function RolesMatrixPanel() {
                               checked={checked}
                               disabled={!canManageRoles || Boolean(isAdminProtected)}
                               onCheckedChange={(val) =>
-                                handleTogglePermission(item.code, val === true)
+                                handleTogglePermission(
+                                  group.groupKey,
+                                  item.resource,
+                                  item.action,
+                                  item.code,
+                                  val === true,
+                                )
                               }
                             />
                             <span className="truncate font-medium">{item.label}</span>

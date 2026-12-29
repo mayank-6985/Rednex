@@ -370,7 +370,54 @@ describe('dynamic process builder contracts & validation', () => {
     expect(unpaired.stages.map((s) => s.sequence)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
-  it('rejects pairing first stage, terminal stages, archived stages, unknown IDs, or chaining', () => {
+  it('supports 3 or more stages in parallel, keeps remaining group paired when 1 is unchecked, and handles middle dissolution', () => {
+    const stepTwoChecked = applyParallelToggle(makeStages(), 'st-step3', true);
+    expect(stepTwoChecked.ok).toBe(true);
+    if (!stepTwoChecked.ok) return;
+
+    const threeParallel = applyParallelToggle(stepTwoChecked.stages, 'st-step4', true);
+    expect(threeParallel.ok).toBe(true);
+    if (!threeParallel.ok) return;
+
+    const fourParallel = applyParallelToggle(threeParallel.stages, 'st-step5', true);
+    expect(fourParallel.ok).toBe(true);
+    if (!fourParallel.ok) return;
+
+    const parallelGroup = groupStagesByStep(fourParallel.stages);
+    expect(parallelGroup).toHaveLength(3); // [Step 1], [Step 2 || Step 3 || Step 4 || Step 5], [Final]
+    expect(parallelGroup[1]?.isParallel).toBe(true);
+    expect(parallelGroup[1]?.stages.map((s) => s.key)).toEqual([
+      'step_two',
+      'step_three',
+      'step_four',
+      'step_five',
+    ]);
+    for (const s of parallelGroup[1]!.stages) {
+      expect(s.sequence).toBe(2);
+      expect(s.isSequenceLocked).toBe(true);
+    }
+
+    // Uncheck st-step5 from 4-way group -> 3 remain parallel!
+    const downToThree = applyParallelToggle(fourParallel.stages, 'st-step5', false);
+    expect(downToThree.ok).toBe(true);
+    if (!downToThree.ok) return;
+    const threeGroup = groupStagesByStep(downToThree.stages);
+    expect(threeGroup[1]?.stages.map((s) => s.key)).toEqual([
+      'step_two',
+      'step_three',
+      'step_four',
+    ]);
+    expect(downToThree.stages.find((s) => s.id === 'st-step5')?.isParallel).toBe(false);
+    expect(downToThree.stages.find((s) => s.id === 'st-step5')?.isSequenceLocked).toBe(false);
+
+    // Uncheck middle st-step3 from 3-way group -> cleanly splits singletons sequentially
+    const middleSplit = applyParallelToggle(downToThree.stages, 'st-step3', false);
+    expect(middleSplit.ok).toBe(true);
+    if (!middleSplit.ok) return;
+    expect(middleSplit.stages.every((s) => !s.isParallel)).toBe(true);
+  });
+
+  it('rejects pairing first stage, terminal stages, archived stages, or unknown IDs', () => {
     const base = makeStages();
     expect(applyParallelToggle(base, 'st-step1', true).ok).toBe(false);
     expect(applyParallelToggle(base, 'st-final', true).ok).toBe(false);
@@ -378,12 +425,12 @@ describe('dynamic process builder contracts & validation', () => {
 
     const withArchived = base.map((s, idx) => (idx === 1 ? { ...s, isActive: false } : s));
     expect(applyParallelToggle(withArchived, 'st-step2', true).ok).toBe(false);
-    expect(applyParallelToggle(withArchived, 'st-step3', true).ok).toBe(false);
-
-    const paired = applyParallelToggle(base, 'st-step4', true);
-    expect(paired.ok).toBe(true);
-    if (!paired.ok) return;
-    expect(applyParallelToggle(paired.stages, 'st-step5', true).ok).toBe(false);
+    const pairOverArchived = applyParallelToggle(withArchived, 'st-step3', true);
+    expect(pairOverArchived.ok).toBe(true);
+    if (pairOverArchived.ok) {
+      const activePaired = pairOverArchived.stages.filter((s) => s.isParallel);
+      expect(activePaired.map((s) => s.id)).toEqual(['st-step1', 'st-step3']);
+    }
   });
 
   it('reorders unlocked stages and blocks moving locked or terminal stages', () => {

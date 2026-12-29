@@ -57,7 +57,8 @@ export function buildSecurityHeaders(
     headers['Access-Control-Allow-Origin'] = origin;
     headers['Access-Control-Allow-Credentials'] = 'true';
     headers['Access-Control-Allow-Methods'] = 'GET,POST,PATCH,PUT,DELETE,OPTIONS';
-    headers['Access-Control-Allow-Headers'] = 'Content-Type,X-CSRF-Token,X-Requested-With';
+    headers['Access-Control-Allow-Headers'] =
+      'Content-Type,Authorization,X-CSRF-Token,X-Requested-With';
     headers.Vary = 'Origin';
   }
   return headers;
@@ -102,6 +103,18 @@ export function parseCookieHeader(cookieHeader: string | null, name: string): st
     }
   }
   return null;
+}
+
+export function extractSessionToken(request: Request): string | null {
+  const cookieToken = parseCookieHeader(request.headers.get('cookie'), SESSION_COOKIE_NAME);
+  if (cookieToken) return cookieToken;
+
+  const authHeader = request.headers.get('authorization');
+  if (!authHeader) return null;
+  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+  if (!match) return null;
+  const token = match[1]?.trim();
+  return token && token.length > 0 ? token : null;
 }
 
 export function serializeSessionCookie(

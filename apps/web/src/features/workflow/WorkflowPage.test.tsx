@@ -476,4 +476,56 @@ describe('WorkflowPage dynamic sequence & parallel locking', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
   });
+
+  it('supports 3 or more processes in parallel, keeps remaining 2 paired when 3rd unchecks, and assigns dynamic role access from Process Builder', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderWorkflowWithSidebar();
+
+    // Pair Production with PM Supply, then QC with Production (3-way parallel!)
+    await user.click(
+      await screen.findByRole('checkbox', { name: /mark production parallel with previous/i }),
+    );
+    const qcCheckbox = await screen.findByRole('checkbox', {
+      name: /mark qc parallel with previous/i,
+    });
+    expect(qcCheckbox).not.toBeDisabled();
+    await user.click(qcCheckbox);
+
+    await waitFor(() => {
+      expect(screen.getByText(/step 3 · 3 parallel processes/i)).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('stage-row-pm_supply')).toHaveAttribute('draggable', 'false');
+    expect(screen.getByTestId('stage-row-production')).toHaveAttribute('draggable', 'false');
+    expect(screen.getByTestId('stage-row-qc')).toHaveAttribute('draggable', 'false');
+
+    const processNav = screen.getByRole('navigation', { name: /order process/i });
+    expect(within(processNav).getByText(/step 3 parallel/i)).toBeInTheDocument();
+    expect(within(processNav).getByRole('link', { name: /qc/i })).toBeInTheDocument();
+
+    // Unchecking QC keeps PM Supply & Production paired
+    await user.click(screen.getByRole('checkbox', { name: /mark qc parallel with previous/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/step 3 · 2 parallel processes/i)).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('stage-row-qc')).toHaveAttribute('draggable', 'true');
+    expect(screen.getByTestId('stage-row-pm_supply')).toHaveAttribute('draggable', 'false');
+
+    // Create new custom process and assign dynamic Role Access directly inside ProcessEditorDialog
+    await user.click(screen.getByRole('button', { name: /^create process$/i }));
+    const dialog = screen.getByRole('dialog');
+    await user.type(within(dialog).getByLabelText(/process name/i), 'Sterile Filtration');
+    const qcRoleSelect = await within(dialog).findByLabelText(/access for qc/i);
+    await user.selectOptions(qcRoleSelect, 'update');
+    await user.click(within(dialog).getByRole('button', { name: /^create process$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('stage-row-sterile_filtration')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(/created process "sterile filtration"/i);
+
+    const { mockState } = await import('@/tests/msw/mockDb');
+    const qcRole = mockState.roles.find((r) => r.key === 'qc')!;
+    expect(qcRole.permissions).toContain('sterile_filtration:read');
+    expect(qcRole.permissions).toContain('sterile_filtration:update');
+  });
 });
