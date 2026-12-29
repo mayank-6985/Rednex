@@ -37,14 +37,55 @@ const config: ApiClientConfig = {
   onUnauthorized: undefined,
 };
 
-let csrfToken: string | null = null;
+const SESSION_CSRF_KEY = 'snl.csrfToken';
+const SESSION_TOKEN_KEY = 'snl.sessionToken';
+
+function readStorage(key: string): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (value) {
+      window.sessionStorage.setItem(key, value);
+    } else {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors in restricted environments.
+  }
+}
+
+let csrfToken: string | null = readStorage(SESSION_CSRF_KEY);
+let sessionToken: string | null = readStorage(SESSION_TOKEN_KEY);
 
 export function setCsrfToken(nextToken: string | null): void {
   csrfToken = nextToken;
+  writeStorage(SESSION_CSRF_KEY, nextToken);
 }
 
 export function getCsrfToken(): string | null {
   return csrfToken;
+}
+
+export function setSessionToken(nextToken: string | null): void {
+  sessionToken = nextToken;
+  writeStorage(SESSION_TOKEN_KEY, nextToken);
+}
+
+export function getSessionToken(): string | null {
+  return sessionToken;
+}
+
+export function clearAuthTokens(): void {
+  setCsrfToken(null);
+  setSessionToken(null);
 }
 
 export function configureApiClient(next: Partial<ApiClientConfig>): void {
@@ -112,15 +153,21 @@ export async function apiRequest<TSchema extends z.ZodTypeAny>(
     }
   }
 
+  const activeSessionToken = sessionToken ?? readStorage(SESSION_TOKEN_KEY);
+  const activeCsrfToken = csrfToken ?? readStorage(SESSION_CSRF_KEY);
+
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'X-Requested-With': 'XMLHttpRequest',
   };
+  if (activeSessionToken) {
+    headers.Authorization = `Bearer ${activeSessionToken}`;
+  }
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  if (csrfToken && method !== 'GET') {
-    headers['X-CSRF-Token'] = csrfToken;
+  if (activeCsrfToken && method !== 'GET') {
+    headers['X-CSRF-Token'] = activeCsrfToken;
   }
 
   let response: Response;
@@ -171,6 +218,7 @@ export async function apiRequest<TSchema extends z.ZodTypeAny>(
         };
 
     if (response.status === 401 && !options.skipUnauthorizedHandler) {
+      clearAuthTokens();
       config.onUnauthorized?.();
     }
 

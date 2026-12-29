@@ -22,6 +22,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth, usePermission } from '@/features/auth/hooks/useAuth';
 import { Button } from '@/shared/components/ui/Button';
 import { Card, Input, Select, Skeleton } from '@/shared/components/ui/primitives';
+import { useToast } from '@/shared/components/ui/Toast';
 import { cn, mapErrorMessage } from '@/shared/lib/utils';
 import {
   useCreateProduct,
@@ -384,6 +385,7 @@ export function NewBrandPage() {
   const { id } = useParams<{ id?: string }>();
   const isEdit = Boolean(id);
   const navigate = useNavigate();
+  const { toast } = useToast();
   const { user, isLoading: authLoading } = useAuth();
   const canManage = usePermission(PERMISSIONS.PRODUCT_MASTER_MANAGE);
   const plantLocked = Boolean(user && user.plantScope !== 'All');
@@ -493,7 +495,10 @@ export function NewBrandPage() {
         updateMutation.mutate(
           { id: existingQuery.data.id, payload: parsed.data },
           {
-            onSuccess: () => void navigate('/product-master'),
+            onSuccess: (updated) => {
+              toast.success(`Updated brand "${updated.brandName ?? updated.genericName}".`);
+              void navigate('/product-master');
+            },
             onError: (err) => setSubmitError(mapErrorMessage(err)),
           },
         );
@@ -512,11 +517,14 @@ export function NewBrandPage() {
       }
 
       createMutation.mutate(parsed.data, {
-        onSuccess: () => void navigate('/product-master'),
+        onSuccess: (created) => {
+          toast.success(`Created brand "${created.brandName ?? created.genericName}".`);
+          void navigate('/product-master');
+        },
         onError: (err) => setSubmitError(mapErrorMessage(err)),
       });
     },
-    [form, isEdit, existingQuery.data, createMutation, updateMutation, navigate],
+    [form, isEdit, existingQuery.data, createMutation, updateMutation, navigate, toast],
   );
 
   if (authLoading || lookupsQuery.isLoading || (isEdit && existingQuery.isLoading)) {

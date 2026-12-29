@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LoginRequestSchema, ChangePasswordRequestSchema } from './auth';
+import { LoginRequestSchema, ChangePasswordRequestSchema, AuthSessionDtoSchema } from './auth';
 import { CreateUserRequestSchema, UpdateUserRequestSchema, UserListQuerySchema } from './users';
 import { CreateRoleRequestSchema, UpdateRoleRequestSchema } from './roles';
 import { DashboardSummaryQuerySchema } from './dashboard';
@@ -86,5 +86,38 @@ describe('domain request contracts', () => {
       }),
     ).toThrow();
     expect(DashboardSummaryQuerySchema.parse({ plant: 'Beta' })).toEqual({ plant: 'Beta' });
+  });
+
+  it('validates AuthSessionDto with optional sessionToken for cross-site fallback', () => {
+    const baseUser = {
+      id: '507f1f77bcf86cd799439011',
+      name: 'Admin User',
+      email: 'admin@sanolet.com',
+      roleId: '507f1f77bcf86cd799439012',
+      roleKey: 'admin',
+      roleName: 'Admin',
+      plantScope: 'All' as const,
+      status: 'active' as const,
+      mustChangePassword: false,
+      permissions: ['dashboard:read'],
+    };
+
+    expect(
+      AuthSessionDtoSchema.parse({ user: baseUser, csrfToken: 'csrf-1' }).sessionToken,
+    ).toBeUndefined();
+    expect(
+      AuthSessionDtoSchema.parse({
+        user: baseUser,
+        csrfToken: 'csrf-1',
+        sessionToken: 'opaque-token-abc',
+      }).sessionToken,
+    ).toBe('opaque-token-abc');
+    expect(() =>
+      AuthSessionDtoSchema.parse({
+        user: baseUser,
+        csrfToken: 'csrf-1',
+        sessionToken: '',
+      }),
+    ).toThrow();
   });
 });

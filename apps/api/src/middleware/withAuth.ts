@@ -10,9 +10,8 @@ import { sessionRepository } from '@/repositories/session.repository';
 import { userRepository } from '@/repositories/user.repository';
 import {
   buildSecurityHeaders,
+  extractSessionToken,
   jsonError,
-  parseCookieHeader,
-  SESSION_COOKIE_NAME,
   verifyMutationSecurity,
 } from './security';
 
@@ -109,7 +108,7 @@ export function withAuth<TParams extends Record<string, string> = Record<string,
     try {
       await connectToDatabase();
 
-      const rawToken = parseCookieHeader(request.headers.get('cookie'), SESSION_COOKIE_NAME);
+      const rawToken = extractSessionToken(request);
       if (!rawToken) {
         return jsonError(401, 'UNAUTHORIZED', 'Please sign in to continue.', {
           headers: securityHeaders,

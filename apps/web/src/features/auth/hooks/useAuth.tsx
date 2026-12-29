@@ -8,7 +8,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { configureApiClient } from '@/shared/api/apiClient';
+import { clearAuthTokens, configureApiClient } from '@/shared/api/apiClient';
 import { changePassword, fetchMe, login, logout } from '../services/auth.service';
 
 export const authQueryKeys = {
@@ -47,6 +47,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     configureApiClient({
       onUnauthorized: () => {
+        clearAuthTokens();
         queryClient.clear();
         void navigate('/login', { replace: true });
       },
@@ -66,6 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await logout();
     },
     onSuccess: () => {
+      clearAuthTokens();
       queryClient.clear();
       void navigate('/login', { replace: true });
     },

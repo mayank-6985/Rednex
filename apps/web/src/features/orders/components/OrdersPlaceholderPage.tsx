@@ -1,4 +1,6 @@
 import {
+  getProcessReadPermission,
+  getProcessUpdatePermission,
   PERMISSIONS,
   type PlantFilter,
   PlantFilterSchema,
@@ -27,6 +29,7 @@ import {
   DialogTitle,
 } from '@/shared/components/ui/Dialog';
 import { Badge, Card, Input, Select, Skeleton } from '@/shared/components/ui/primitives';
+import { useToast } from '@/shared/components/ui/Toast';
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue';
 import { BADGE_TONE_STYLES, cn, formatDate, mapErrorMessage } from '@/shared/lib/utils';
 import { useOrders, useUpdateOrderStageSla } from '../hooks/useOrders';
@@ -134,9 +137,12 @@ const OrderSlaRow = memo(function OrderSlaRow({
 });
 
 export function OrdersPlaceholderPage() {
-  const { user, isLoading: authLoading } = useAuth();
+  const { user, can, isLoading: authLoading } = useAuth();
+  const { toast } = useToast();
   const canEditCompletionDays = usePermission(PERMISSIONS.WORKFLOW_MANAGE);
   const canCreateOrder = usePermission(PERMISSIONS.ORDERS_CREATE);
+  const canGlobalOrders =
+    can('*') || can(PERMISSIONS.ORDERS_READ) || can(PERMISSIONS.DASHBOARD_READ);
   const [searchParams, setSearchParams] = useSearchParams();
 
   const stageKey = searchParams.get('stage') ?? undefined;
@@ -190,9 +196,6 @@ export function OrdersPlaceholderPage() {
 
   const [editingOrder, setEditingOrder] = useState<RecentOrderDto | null>(null);
   const [daysInput, setDaysInput] = useState('');
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
-    null,
-  );
   const [dialogError, setDialogError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -286,18 +289,19 @@ export function OrdersPlaceholderPage() {
         {
           onSuccess: () => {
             setEditingOrder(null);
-            setFeedback({
-              type: 'success',
-              text: `Updated completion days for ${targetOrder.orderNo} to ${numeric} ${numeric === 1 ? 'day' : 'days'}.`,
-            });
+            toast.success(
+              `Updated completion days for ${targetOrder.orderNo} to ${numeric} ${numeric === 1 ? 'day' : 'days'}.`,
+            );
           },
           onError: (err) => {
-            setDialogError(mapErrorMessage(err));
+            const msg = mapErrorMessage(err);
+            setDialogError(msg);
+            toast.error(msg);
           },
         },
       );
     },
-    [editingOrder, daysInput, updateSlaMutation],
+    [editingOrder, daysInput, updateSlaMutation, toast],
   );
 
   const columns = useMemo<ColumnDef<RecentOrderDto>[]>(
@@ -377,20 +381,6 @@ export function OrdersPlaceholderPage() {
         </div>
       </div>
 
-      {feedback && (
-        <div
-          role={feedback.type === 'error' ? 'alert' : 'status'}
-          className={cn(
-            'rounded-xl border px-4 py-3 text-sm font-medium',
-            feedback.type === 'error'
-              ? 'border-danger-border bg-danger-soft text-danger'
-              : 'border-primary-border bg-primary-soft text-primary',
-          )}
-        >
-          {feedback.text}
-        </div>
-      )}
-
       <Card className="p-4 sm:p-5">
         <form onSubmit={handleApplyFilters} className="grid grid-cols-1 gap-3 md:grid-cols-4">
           <div className="relative">
@@ -431,7 +421,14 @@ export function OrdersPlaceholderPage() {
             >
               <option value="all">All statuses</option>
               {stages
-                .filter((s) => s.isActive && !s.isTerminal)
+                .filter(
+                  (s) =>
+                    s.isActive &&
+                    !s.isTerminal &&
+                    (canGlobalOrders ||
+                      can(getProcessReadPermission(s.key)) ||
+                      can(getProcessUpdatePermission(s.key))),
+                )
                 .map((s) => (
                   <option key={s.id} value={s.key}>
                     {s.label}

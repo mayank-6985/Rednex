@@ -48,5 +48,6 @@ export type AuthUserDto = z.infer<typeof AuthUserDtoSchema>;
 export const AuthSessionDtoSchema = z.object({
   user: AuthUserDtoSchema,
   csrfToken: z.string().min(1),
+  sessionToken: z.string().min(1).optional(),
 });
 export type AuthSessionDto = z.infer<typeof AuthSessionDtoSchema>;

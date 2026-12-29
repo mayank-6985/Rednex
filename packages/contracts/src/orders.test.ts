@@ -364,4 +364,131 @@ describe('Sales Order contracts & pure helpers', () => {
       }).stageKey,
     ).toBe('unassigned');
   });
+
+  it('supports 3-way parallel execution per order and keeps remaining 2 paired when 1 is toggled off', () => {
+    const catalog = [
+      {
+        id: '65e000000000000000000001',
+        key: 'pis',
+        label: 'PIS',
+        description: '',
+        sequence: 1,
+        displayOrder: 1,
+        isParallel: false,
+        parallelGroupId: null,
+        isSequenceLocked: false,
+        isSystem: false,
+        isTerminal: false,
+        isActive: true,
+        showInSidebar: true,
+        sidebarPath: '/orders?stage=pis',
+        requiredPermission: 'pis:read',
+        colorToken: 'teal' as const,
+        targetDays: 7,
+        fields: [],
+        version: 0,
+      },
+      {
+        id: '65e000000000000000000002',
+        key: 'artwork',
+        label: 'Artwork',
+        description: '',
+        sequence: 2,
+        displayOrder: 2,
+        isParallel: false,
+        parallelGroupId: null,
+        isSequenceLocked: false,
+        isSystem: false,
+        isTerminal: false,
+        isActive: true,
+        showInSidebar: true,
+        sidebarPath: '/orders?stage=artwork',
+        requiredPermission: 'artwork:read',
+        colorToken: 'violet' as const,
+        targetDays: 5,
+        fields: [],
+        version: 0,
+      },
+      {
+        id: '65e000000000000000000003',
+        key: 'qc',
+        label: 'QC',
+        description: '',
+        sequence: 3,
+        displayOrder: 3,
+        isParallel: false,
+        parallelGroupId: null,
+        isSequenceLocked: false,
+        isSystem: false,
+        isTerminal: false,
+        isActive: true,
+        showInSidebar: true,
+        sidebarPath: '/orders?stage=qc',
+        requiredPermission: 'qc:read',
+        colorToken: 'cyan' as const,
+        targetDays: 3,
+        fields: [],
+        version: 0,
+      },
+      {
+        id: '65e000000000000000000004',
+        key: 'dispatched',
+        label: 'Dispatched',
+        description: '',
+        sequence: 4,
+        displayOrder: 4,
+        isParallel: false,
+        parallelGroupId: null,
+        isSequenceLocked: true,
+        isSystem: false,
+        isTerminal: true,
+        isActive: true,
+        showInSidebar: true,
+        sidebarPath: '/orders?stage=dispatched',
+        requiredPermission: 'dispatched:read',
+        colorToken: 'emerald' as const,
+        targetDays: null,
+        fields: [],
+        version: 0,
+      },
+    ];
+
+    const baseFlow = buildDefaultOrderProcessFlow(catalog);
+    const pair2 = toggleOrderStepParallel(baseFlow, 'artwork', true);
+    expect(pair2.ok).toBe(true);
+    if (!pair2.ok) return;
+    const pair3 = toggleOrderStepParallel(pair2.steps, 'qc', true);
+    expect(pair3.ok).toBe(true);
+    if (!pair3.ok) return;
+
+    const groups = groupOrderProcessFlowByStep(pair3.steps);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]?.stages.map((s) => s.stageKey)).toEqual(['pis', 'artwork', 'qc']);
+
+    const init = syncOrderExecutionState({
+      processFlow: pair3.steps,
+      stageStatuses: {},
+      orderStatus: 'ACTIVE',
+      nowIso: '2026-12-15T00:00:00.000Z',
+    });
+    expect(init.activeStageKeys).toEqual(['pis', 'artwork', 'qc']);
+    expect(init.stageKey).toBe('qc');
+
+    const afterQc = syncOrderExecutionState({
+      processFlow: init.processFlow,
+      stageStatuses: { ...init.stageStatuses, qc: 'completed' },
+      orderStatus: 'ACTIVE',
+      nowIso: '2026-12-16T00:00:00.000Z',
+    });
+    expect(afterQc.activeStageKeys).toEqual(['pis', 'artwork']);
+    expect(afterQc.stageStatuses.dispatched).toBe('upcoming');
+
+    const dropThird = toggleOrderStepParallel(pair3.steps, 'qc', false);
+    expect(dropThird.ok).toBe(true);
+    if (!dropThird.ok) return;
+    expect(groupOrderProcessFlowByStep(dropThird.steps)[0]?.stages.map((s) => s.stageKey)).toEqual([
+      'pis',
+      'artwork',
+    ]);
+  });
 });

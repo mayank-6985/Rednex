@@ -5,18 +5,31 @@ import {
   type LoginRequest,
 } from '@sanolet/contracts';
 import { z } from 'zod';
-import { apiRequest, setCsrfToken } from '@/shared/api/apiClient';
+import {
+  ApiError,
+  apiRequest,
+  clearAuthTokens,
+  setCsrfToken,
+  setSessionToken,
+} from '@/shared/api/apiClient';
 
 const MessageSchema = z.object({ message: z.string() });
 
 export async function fetchMe(signal?: AbortSignal): Promise<AuthSessionDto> {
-  const res = await apiRequest('/api/auth/me', {
-    schema: AuthSessionDtoSchema,
-    signal,
-    skipUnauthorizedHandler: true,
-  });
-  setCsrfToken(res.data.csrfToken);
-  return res.data;
+  try {
+    const res = await apiRequest('/api/auth/me', {
+      schema: AuthSessionDtoSchema,
+      signal,
+      skipUnauthorizedHandler: true,
+    });
+    setCsrfToken(res.data.csrfToken);
+    return res.data;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      clearAuthTokens();
+    }
+    throw err;
+  }
 }
 
 export async function login(payload: LoginRequest): Promise<AuthSessionDto> {
@@ -27,17 +40,21 @@ export async function login(payload: LoginRequest): Promise<AuthSessionDto> {
     skipUnauthorizedHandler: true,
   });
   setCsrfToken(res.data.csrfToken);
+  setSessionToken(res.data.sessionToken ?? null);
   return res.data;
 }
 
 export async function logout(): Promise<{ message: string }> {
-  const res = await apiRequest('/api/auth/logout', {
-    method: 'POST',
-    schema: MessageSchema,
-    skipUnauthorizedHandler: true,
-  });
-  setCsrfToken(null);
-  return res.data;
+  try {
+    const res = await apiRequest('/api/auth/logout', {
+      method: 'POST',
+      schema: MessageSchema,
+      skipUnauthorizedHandler: true,
+    });
+    return res.data;
+  } finally {
+    clearAuthTokens();
+  }
 }
 
 export async function changePassword(payload: ChangePasswordRequest): Promise<{ message: string }> {

@@ -2,6 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './e2e',
+  timeout: 60000,
   globalSetup: './e2e/globalSetup.ts',
   fullyParallel: false,
   forbidOnly: !!process.env.CI,

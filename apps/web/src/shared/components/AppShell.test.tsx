@@ -132,14 +132,39 @@ describe('AppShell dynamic process sidebar', () => {
     });
     unmount();
 
-    // Designer has artwork:read -> sees Artwork overdue indicator, not Dispatch overdue indicator
+    // Designer has artwork:read -> sees Artwork in sidebar (with overdue count), not Dispatch
     resetMockState('65d000000000000000000004');
     renderShell();
     const designerNav = await screen.findByRole('navigation', { name: /order process/i });
     await waitFor(() => {
       expect(within(designerNav).getByLabelText(/artwork.*overdue/i)).toBeInTheDocument();
     });
+    expect(within(designerNav).queryByRole('link', { name: /dispatch/i })).not.toBeInTheDocument();
     expect(within(designerNav).queryByLabelText(/dispatch.*overdue/i)).not.toBeInTheDocument();
+  });
+
+  it('shows only dynamic process links for a pure process-scoped role without orders:read or dashboard:read', async () => {
+    resetMockState('65d000000000000000000003');
+    mockState.roles.push({
+      id: '65f000000000000000000099',
+      key: 'qc_scoped',
+      name: 'QC Scoped Operator',
+      description: 'Only QC update',
+      isSystem: false,
+      permissions: ['qc:update'],
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    });
+    const qcUser = mockState.users.find((u) => u.id === '65d000000000000000000003')!;
+    qcUser.roleId = '65f000000000000000000099';
+
+    renderShell();
+    const processNav = await screen.findByRole('navigation', { name: /order process/i });
+    const links = within(processNav).getAllByRole('link');
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveTextContent(/qc/i);
+    expect(screen.getByRole('link', { name: /sales orders/i })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /dashboard/i })).not.toBeInTheDocument();
   });
 
   it('hides restricted process stages and admin links from Daily Reporter users', async () => {

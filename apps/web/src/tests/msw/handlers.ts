@@ -39,6 +39,7 @@ import {
   getProcessReadPermission,
   getProcessUpdatePermission,
   hasPermission,
+  hasProcessReadAccess,
   hasTerminalBeforeNonTerminal,
   isBoxStripProductType,
   normalizeOrderProcessSteps,
@@ -513,7 +514,7 @@ export const handlers = [
     const nextIsTerminal = parsed.data.isTerminal ?? existing.isTerminal;
     const nextIsActive = parsed.data.isActive ?? existing.isActive;
     const breakPairing = (!nextIsActive || nextIsTerminal) && existing.parallelGroupId !== null;
-    const oldGroup = existing.parallelGroupId;
+    const wasArchived = !existing.isActive;
 
     existing.label = parsed.data.label ?? existing.label;
     existing.description = parsed.data.description ?? existing.description;
@@ -531,18 +532,22 @@ export const handlers = [
     existing.fields = parsed.data.fields ?? existing.fields;
     existing.version += 1;
 
-    if (breakPairing && oldGroup) {
-      for (const st of mockState.stages) {
-        if (st.parallelGroupId === oldGroup) {
-          st.isParallel = false;
-          st.parallelGroupId = null;
-          st.isSequenceLocked = st.isTerminal;
-        }
+    if (breakPairing) {
+      existing.isParallel = false;
+      existing.parallelGroupId = null;
+      existing.isSequenceLocked = nextIsTerminal;
+    }
+
+    let ordered = [...mockState.stages].sort((a, b) => a.displayOrder - b.displayOrder);
+    if (wasArchived && nextIsActive && !nextIsTerminal) {
+      const without = ordered.filter((s) => s.id !== existing.id);
+      const termIdx = without.findIndex((s) => s.isActive && s.isTerminal);
+      if (termIdx >= 0) {
+        without.splice(termIdx, 0, existing);
+        ordered = without;
       }
     }
-    mockState.stages = normalizeStageSequences(
-      [...mockState.stages].sort((a, b) => a.displayOrder - b.displayOrder),
-    );
+    mockState.stages = normalizeStageSequences(ordered);
     return HttpResponse.json({ success: true, data: getStagesWithCounts() });
   }),
 
@@ -559,15 +564,11 @@ export const handlers = [
         `Cannot delete "${existing.label}" because ${refCount} ${refCount === 1 ? 'order references' : 'orders reference'} it. Archive it instead.`,
       );
     }
-    const oldGroup = existing.parallelGroupId;
-    mockState.stages = mockState.stages
-      .filter((s) => s.id !== existing.id)
-      .map((s) =>
-        oldGroup && s.parallelGroupId === oldGroup
-          ? { ...s, isParallel: false, parallelGroupId: null, isSequenceLocked: s.isTerminal }
-          : s,
-      );
-    mockState.stages = normalizeStageSequences(mockState.stages);
+    mockState.stages = normalizeStageSequences(
+      mockState.stages
+        .filter((s) => s.id !== existing.id)
+        .sort((a, b) => a.displayOrder - b.displayOrder),
+    );
     const removeSet = new Set([
       getProcessReadPermission(existing.key),
       getProcessUpdatePermission(existing.key),
@@ -969,11 +970,13 @@ export const handlers = [
       actorRole?.permissions ?? [],
       actorUser.status === 'active',
     );
-    const canViewOrders =
+    const globalRead =
       hasPermission(perms, PERMISSIONS.ORDERS_READ) ||
-      hasPermission(perms, PERMISSIONS.DASHBOARD_READ) ||
-      mockState.stages.some((s) => hasPermission(perms, s.requiredPermission));
-    if (!canViewOrders) {
+      hasPermission(perms, PERMISSIONS.DASHBOARD_READ);
+    const permittedKeys = globalRead
+      ? []
+      : mockState.stages.filter((s) => hasProcessReadAccess(perms, s.key)).map((s) => s.key);
+    if (!globalRead && permittedKeys.length === 0) {
       return fail(403, 'FORBIDDEN', 'You do not have permission to view orders.');
     }
 
@@ -986,8 +989,33 @@ export const handlers = [
     const searchLower = search?.toLowerCase();
     const statusLower = status && status !== 'all' ? status.toLowerCase() : null;
 
+    if (!globalRead) {
+      const requestedStage =
+        statusLower && !['cancelled', 'dispatched', 'active'].includes(statusLower)
+          ? statusLower
+          : !statusLower && stage && stage !== 'all'
+            ? stage.toLowerCase()
+            : null;
+      if (requestedStage && !permittedKeys.includes(requestedStage)) {
+        return fail(
+          403,
+          'FORBIDDEN',
+          `You do not have permission to view orders in the ${requestedStage} process.`,
+        );
+      }
+    }
+
     const mapped = mockState.orders
       .filter((order) => {
+        if (!globalRead) {
+          const flowKeys = resolveMockOrderProcessFlow(order).map((s) => s.stageKey);
+          const candidateKeys = new Set([
+            ...flowKeys,
+            ...getActiveMockOrderStageKeys(order),
+            order.stageKey,
+          ]);
+          if (!permittedKeys.some((k) => candidateKeys.has(k))) return false;
+        }
         if (plant !== 'All' && order.plant !== plant) return false;
         if (plant === 'All' && actorUser && actorUser.plantScope !== 'All') {
           if (order.plant !== actorUser.plantScope) return false;
@@ -1192,15 +1220,26 @@ export const handlers = [
     const auth = requireAuth();
     if ('error' in auth) return auth.error;
     const perms = getActorPermissions(auth.actor);
-    const canView =
+    const globalRead =
       hasPermission(perms, PERMISSIONS.ORDERS_READ) ||
-      hasPermission(perms, PERMISSIONS.DASHBOARD_READ) ||
-      mockState.stages.some((s) => hasPermission(perms, s.requiredPermission));
+      hasPermission(perms, PERMISSIONS.DASHBOARD_READ);
+    const canView = globalRead || mockState.stages.some((s) => hasProcessReadAccess(perms, s.key));
     if (!canView) return fail(403, 'FORBIDDEN', 'You do not have permission to view this order.');
     const order = mockState.orders.find((o) => o.id === String(params.id));
     if (!order) return fail(404, 'NOT_FOUND', 'Order not found.');
     if (auth.actor.plantScope !== 'All' && order.plant !== auth.actor.plantScope) {
       return fail(403, 'FORBIDDEN', 'You cannot view orders outside your assigned plant.');
+    }
+    if (!globalRead) {
+      const flowKeys = new Set([
+        ...resolveMockOrderProcessFlow(order).map((s) => s.stageKey),
+        ...getActiveMockOrderStageKeys(order),
+        order.stageKey,
+      ]);
+      const hasAny = Array.from(flowKeys).some((k) => hasProcessReadAccess(perms, k));
+      if (!hasAny) {
+        return fail(403, 'FORBIDDEN', 'You do not have permission to view this order.');
+      }
     }
     const st = mockState.stages.find((s) => s.key === order.stageKey);
     return HttpResponse.json({ success: true, data: mapMockOrderDetailDto(order, st, perms) });

@@ -1,16 +1,20 @@
 import {
   CreateStageInputSchema,
+  getProcessReadPermission,
+  getProcessUpdatePermission,
   PROCESS_FIELD_TYPE_LABELS,
   type ProcessFieldDefinition,
   type ProcessFieldType,
   ProcessFieldTypeSchema,
+  type RoleDto,
   type StageColorToken,
   StageColorTokenSchema,
   type StageDefinitionDto,
+  SYSTEM_ROLE_KEYS,
   UpdateStageInputSchema,
   slugifyProcessKey,
 } from '@sanolet/contracts';
-import { AlertCircle, ArrowDown, ArrowUp, Eye, Plus, Trash2, X } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowUp, Eye, Plus, Shield, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/shared/components/ui/Button';
 import { Checkbox } from '@/shared/components/ui/Checkbox';
@@ -37,21 +41,32 @@ interface DraftField {
   optionInput: string;
 }
 
+export type ProcessRoleAccessLevel = 'none' | 'read' | 'update';
+
+export interface ProcessEditorSubmitOptions {
+  roleAccess?: Record<string, ProcessRoleAccessLevel>;
+}
+
 interface ProcessEditorDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   editingStage: StageDefinitionDto | null;
+  roles?: readonly RoleDto[];
+  canAssignRoles?: boolean;
   isSubmitting: boolean;
   serverError: string | null;
-  onSubmitCreate: (payload: {
-    label: string;
-    description: string;
-    colorToken: StageColorToken;
-    targetDays: number | null;
-    isTerminal: boolean;
-    showInSidebar: boolean;
-    fields: ProcessFieldDefinition[];
-  }) => void;
+  onSubmitCreate: (
+    payload: {
+      label: string;
+      description: string;
+      colorToken: StageColorToken;
+      targetDays: number | null;
+      isTerminal: boolean;
+      showInSidebar: boolean;
+      fields: ProcessFieldDefinition[];
+    },
+    options?: ProcessEditorSubmitOptions,
+  ) => void;
   onSubmitUpdate: (
     stageId: string,
     payload: {
@@ -64,6 +79,7 @@ interface ProcessEditorDialogProps {
       fields: ProcessFieldDefinition[];
       version: number;
     },
+    options?: ProcessEditorSubmitOptions,
   ) => void;
 }
 
@@ -126,6 +142,8 @@ export function ProcessEditorDialog({
   open,
   onOpenChange,
   editingStage,
+  roles,
+  canAssignRoles = false,
   isSubmitting,
   serverError,
   onSubmitCreate,
@@ -138,14 +156,33 @@ export function ProcessEditorDialog({
   const [isTerminal, setIsTerminal] = useState(false);
   const [showInSidebar, setShowInSidebar] = useState(true);
   const [fields, setFields] = useState<DraftField[]>([]);
+  const [roleAccess, setRoleAccess] = useState<Record<string, ProcessRoleAccessLevel>>({});
+  const [roleAccessDirty, setRoleAccessDirty] = useState(false);
   const [previewValues, setPreviewValues] = useState<Record<string, unknown>>({});
   const [localError, setLocalError] = useState<string | null>(null);
+
+  const configurableRoles = useMemo(
+    () => (roles ?? []).filter((r) => !(r.isSystem && r.key === SYSTEM_ROLE_KEYS.ADMIN)),
+    [roles],
+  );
 
   useEffect(() => {
     if (!open) return;
     setLocalError(null);
     setPreviewValues({});
+    setRoleAccessDirty(false);
+    const initialAccess: Record<string, ProcessRoleAccessLevel> = {};
     if (editingStage) {
+      const readPerm = getProcessReadPermission(editingStage.key);
+      const updatePerm = getProcessUpdatePermission(editingStage.key);
+      for (const role of configurableRoles) {
+        const permSet = new Set(role.permissions);
+        initialAccess[role.id] = permSet.has(updatePerm)
+          ? 'update'
+          : permSet.has(readPerm)
+            ? 'read'
+            : 'none';
+      }
       setLabel(editingStage.label);
       setDescription(editingStage.description ?? '');
       setColorToken(editingStage.colorToken);
@@ -154,6 +191,9 @@ export function ProcessEditorDialog({
       setShowInSidebar(editingStage.showInSidebar);
       setFields(toDraftFields(editingStage.fields ?? []));
     } else {
+      for (const role of configurableRoles) {
+        initialAccess[role.id] = 'none';
+      }
       setLabel('');
       setDescription('');
       setColorToken('sky');
@@ -162,6 +202,9 @@ export function ProcessEditorDialog({
       setShowInSidebar(true);
       setFields([]);
     }
+    setRoleAccess(initialAccess);
+    // Intentionally reset only when the dialog opens or switches target stage.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editingStage]);
 
   const previewKey = editingStage ? editingStage.key : slugifyProcessKey(label);
@@ -242,6 +285,9 @@ export function ProcessEditorDialog({
 
     const fieldPayloads = buildFieldPayloads(fields);
 
+    const submitOpts: ProcessEditorSubmitOptions | undefined =
+      canAssignRoles && roleAccessDirty ? { roleAccess } : undefined;
+
     if (editingStage) {
       const parsed = UpdateStageInputSchema.safeParse({
         label,
@@ -257,16 +303,20 @@ export function ProcessEditorDialog({
         setLocalError(parsed.error.issues[0]?.message ?? 'Please review the process details.');
         return;
       }
-      onSubmitUpdate(editingStage.id, {
-        label: parsed.data.label ?? editingStage.label,
-        description: parsed.data.description ?? '',
-        colorToken: parsed.data.colorToken ?? editingStage.colorToken,
-        targetDays: parsed.data.targetDays ?? null,
-        isTerminal: parsed.data.isTerminal ?? editingStage.isTerminal,
-        showInSidebar: parsed.data.showInSidebar ?? editingStage.showInSidebar,
-        fields: parsed.data.fields ?? [],
-        version: editingStage.version,
-      });
+      onSubmitUpdate(
+        editingStage.id,
+        {
+          label: parsed.data.label ?? editingStage.label,
+          description: parsed.data.description ?? '',
+          colorToken: parsed.data.colorToken ?? editingStage.colorToken,
+          targetDays: parsed.data.targetDays ?? null,
+          isTerminal: parsed.data.isTerminal ?? editingStage.isTerminal,
+          showInSidebar: parsed.data.showInSidebar ?? editingStage.showInSidebar,
+          fields: parsed.data.fields ?? [],
+          version: editingStage.version,
+        },
+        submitOpts,
+      );
     } else {
       const parsed = CreateStageInputSchema.safeParse({
         label,
@@ -281,15 +331,18 @@ export function ProcessEditorDialog({
         setLocalError(parsed.error.issues[0]?.message ?? 'Please review the process details.');
         return;
       }
-      onSubmitCreate({
-        label: parsed.data.label,
-        description: parsed.data.description,
-        colorToken: parsed.data.colorToken,
-        targetDays: parsed.data.targetDays,
-        isTerminal: parsed.data.isTerminal,
-        showInSidebar: parsed.data.showInSidebar,
-        fields: parsed.data.fields,
-      });
+      onSubmitCreate(
+        {
+          label: parsed.data.label,
+          description: parsed.data.description,
+          colorToken: parsed.data.colorToken,
+          targetDays: parsed.data.targetDays,
+          isTerminal: parsed.data.isTerminal,
+          showInSidebar: parsed.data.showInSidebar,
+          fields: parsed.data.fields,
+        },
+        submitOpts,
+      );
     }
   };
 
@@ -434,6 +487,49 @@ export function ProcessEditorDialog({
                 Final stage (completes order when finished)
               </label>
             </div>
+
+            {canAssignRoles && configurableRoles.length > 0 && (
+              <div className="space-y-2.5 rounded-xl border border-border-subtle bg-surface-subtle/40 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Shield className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                    <h3 className="text-xs font-semibold text-ink">Role Access (Dynamic RBAC)</h3>
+                  </div>
+                  <span className="text-[11px] text-ink-subtle">Admin always has full access</span>
+                </div>
+                <div className="snl-scroll max-h-44 space-y-2 overflow-y-auto pr-1">
+                  {configurableRoles.map((role) => {
+                    const currentLevel: ProcessRoleAccessLevel = roleAccess[role.id] ?? 'none';
+                    const selectId = `process-role-access-${role.id}`;
+                    return (
+                      <div
+                        key={role.id}
+                        className="flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface px-3 py-1.5"
+                      >
+                        <label htmlFor={selectId} className="truncate text-xs font-medium text-ink">
+                          {role.name}
+                        </label>
+                        <Select
+                          id={selectId}
+                          aria-label={`Access for ${role.name}`}
+                          value={currentLevel}
+                          onChange={(e) => {
+                            const nextVal = e.target.value as ProcessRoleAccessLevel;
+                            setRoleAccessDirty(true);
+                            setRoleAccess((prev) => ({ ...prev, [role.id]: nextVal }));
+                          }}
+                          className="min-h-[36px] w-36 py-1 text-xs"
+                        >
+                          <option value="none">No access</option>
+                          <option value="read">View only</option>
+                          <option value="update">View &amp; Update</option>
+                        </Select>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Visual Field Builder */}
             <div className="space-y-3 border-t border-border-subtle pt-5">

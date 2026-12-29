@@ -7,10 +7,12 @@ import { useAuth } from '../hooks/useAuth';
 import { BrandLockup } from '@/shared/components/BrandLogo';
 import { Button } from '@/shared/components/ui/Button';
 import { Card, Input } from '@/shared/components/ui/primitives';
+import { useToast } from '@/shared/components/ui/Toast';
 import { mapErrorMessage } from '@/shared/lib/utils';
 
 export function LoginPage() {
   const { loginMutation } = useAuth();
+  const { toast } = useToast();
   const navigate = useNavigate();
 
   const {
@@ -26,8 +28,10 @@ export function LoginPage() {
     loginMutation.mutate(values, {
       onSuccess: (session) => {
         if (session.user.mustChangePassword) {
+          toast.info('Please change your temporary password to continue.');
           void navigate('/change-password', { replace: true });
         } else {
+          toast.success(`Signed in as ${session.user.name}.`);
           void navigate('/', { replace: true });
         }
       },

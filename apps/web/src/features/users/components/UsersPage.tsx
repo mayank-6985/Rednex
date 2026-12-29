@@ -45,6 +45,7 @@ import {
   DialogTitle,
 } from '@/shared/components/ui/Dialog';
 import { Badge, Card, Input, Select, Skeleton } from '@/shared/components/ui/primitives';
+import { useToast } from '@/shared/components/ui/Toast';
 import { cn, mapErrorMessage } from '@/shared/lib/utils';
 
 interface UserRowProps {
@@ -450,6 +451,7 @@ function EditUserDialog({
 
 export function UsersPage() {
   const { user: currentUser, isLoading: authLoading } = useAuth();
+  const { toast } = useToast();
   const canReadUsers = usePermission(PERMISSIONS.USERS_READ);
   const canCreate = usePermission(PERMISSIONS.USERS_CREATE);
   const canUpdate = usePermission(PERMISSIONS.USERS_UPDATE);
@@ -467,42 +469,37 @@ export function UsersPage() {
   const [editingUser, setEditingUser] = useState<UserDto | null>(null);
   const [tempSecret, setTempSecret] = useState<{ name: string; password: string } | null>(null);
   const [copied, setCopied] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
-    null,
-  );
 
   const handleToggleStatus = useCallback(
     (target: UserDto) => {
       const nextStatus = target.status === 'active' ? 'inactive' : 'active';
-      setFeedback(null);
       toggleStatusMutation.mutate(
         { userId: target.id, status: nextStatus },
         {
           onSuccess: (updated) => {
-            setFeedback({
-              type: 'success',
-              text: `${updated.name} is now ${updated.status === 'active' ? 'active' : 'inactive'}.`,
-            });
+            toast.success(
+              `${updated.name} is now ${updated.status === 'active' ? 'active' : 'inactive'}.`,
+            );
           },
-          onError: (err) => setFeedback({ type: 'error', text: mapErrorMessage(err) }),
+          onError: (err) => toast.error(mapErrorMessage(err)),
         },
       );
     },
-    [toggleStatusMutation],
+    [toggleStatusMutation, toast],
   );
 
   const handleResetPassword = useCallback(
     (target: UserDto) => {
-      setFeedback(null);
       resetPasswordMutation.mutate(target.id, {
         onSuccess: (res) => {
           setCopied(false);
           setTempSecret({ name: target.name, password: res.temporaryPassword });
+          toast.success(`Issued a temporary password for ${target.name}.`);
         },
-        onError: (err) => setFeedback({ type: 'error', text: mapErrorMessage(err) }),
+        onError: (err) => toast.error(mapErrorMessage(err)),
       });
     },
-    [resetPasswordMutation],
+    [resetPasswordMutation, toast],
   );
 
   const handleEdit = useCallback((u: UserDto) => setEditingUser(u), []);
@@ -552,6 +549,7 @@ export function UsersPage() {
     if (!tempSecret) return;
     void navigator.clipboard?.writeText(tempSecret.password);
     setCopied(true);
+    toast.info('Temporary password copied to clipboard.');
   };
 
   return (
@@ -570,21 +568,6 @@ export function UsersPage() {
           </Button>
         )}
       </div>
-
-      {feedback && (
-        <div
-          role={feedback.type === 'error' ? 'alert' : 'status'}
-          className={cn(
-            'animate-[snl-enter_200ms_ease-out] flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium',
-            feedback.type === 'error'
-              ? 'border-danger-border bg-danger-soft text-danger'
-              : 'border-primary-border bg-primary-soft text-primary',
-          )}
-        >
-          {feedback.type === 'error' && <AlertCircle className="h-4 w-4 shrink-0" />}
-          <span>{feedback.text}</span>
-        </div>
-      )}
 
       <TabsPrimitive.Root defaultValue="users" className="space-y-4">
         <TabsPrimitive.List className="inline-flex rounded-xl border border-border-subtle bg-surface p-1">
@@ -793,7 +776,7 @@ export function UsersPage() {
         onCreated={(name, temporaryPassword) => {
           setCopied(false);
           setTempSecret({ name, password: temporaryPassword });
-          setFeedback({ type: 'success', text: `Created user ${name}.` });
+          toast.success(`Created user ${name}.`);
         }}
       />
 
@@ -803,7 +786,7 @@ export function UsersPage() {
           user={editingUser}
           onClose={() => setEditingUser(null)}
           roles={roles}
-          onSaved={(name) => setFeedback({ type: 'success', text: `Updated ${name}.` })}
+          onSaved={(name) => toast.success(`Updated ${name}.`)}
         />
       )}
 

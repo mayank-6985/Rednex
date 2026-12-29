@@ -93,6 +93,15 @@ describe('UsersPage and Roles & Permissions matrix', () => {
     expect(dashCheckbox).toBeChecked();
     await user.click(dashCheckbox);
     expect(dashCheckbox).not.toBeChecked();
+
+    // Dynamic process :update auto-enables :read, and unchecking :read clears :update
+    const updatePis = screen.getByRole('checkbox', { name: /update pis/i });
+    const viewPis = screen.getByRole('checkbox', { name: /view pis/i });
+    await user.click(updatePis);
+    expect(viewPis).toBeChecked();
+    await user.click(viewPis);
+    expect(updatePis).not.toBeChecked();
+
     await user.click(screen.getByRole('button', { name: /save permissions/i }));
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent(

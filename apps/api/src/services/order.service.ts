@@ -23,6 +23,7 @@ import {
   generateOrderNumberPrefix,
   getProcessUpdatePermission,
   hasPermission,
+  hasProcessReadAccess,
   hasTerminalBeforeNonTerminal,
   isBoxStripProductType,
   normalizeOrderProcessSteps,
@@ -47,6 +48,44 @@ import {
   stageRepository,
   toStageDto,
 } from '@/repositories/stage.repository';
+
+function hasGlobalOrderRead(actorPermissions: ReadonlySet<string>): boolean {
+  return (
+    hasPermission(actorPermissions, PERMISSIONS.ORDERS_READ) ||
+    hasPermission(actorPermissions, PERMISSIONS.DASHBOARD_READ)
+  );
+}
+
+function getPermittedStageKeys(
+  actorPermissions: ReadonlySet<string>,
+  stages: readonly StageDefinitionDoc[],
+): string[] {
+  return stages.filter((st) => hasProcessReadAccess(actorPermissions, st.key)).map((st) => st.key);
+}
+
+function canActorViewOrder(
+  order: OrderDoc,
+  stages: readonly StageDefinitionDoc[],
+  actorPermissions: ReadonlySet<string>,
+): boolean {
+  if (hasGlobalOrderRead(actorPermissions)) return true;
+  const flow = resolveOrderProcessFlow(order, stages);
+  const candidateKeys = new Set<string>([
+    ...flow.map((step) => step.stageKey),
+    ...(order.activeStageKeys ?? []),
+    ...(order.stageKey ? [order.stageKey] : []),
+  ]);
+  for (const key of candidateKeys) {
+    if (
+      key !== 'unassigned' &&
+      key !== 'cancelled' &&
+      hasProcessReadAccess(actorPermissions, key)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function assertPlantAccess(actor: AuthUserDto, orderPlant: string, message: string): void {
   if (actor.plantScope !== 'All' && orderPlant !== actor.plantScope) {
@@ -143,12 +182,10 @@ export const orderService = {
     query: OrdersListQuery,
   ): Promise<{ items: RecentOrderDto[]; total: number }> {
     const stages = await stageRepository.findAll();
-    const canViewOrders =
-      hasPermission(actorPermissions, PERMISSIONS.ORDERS_READ) ||
-      hasPermission(actorPermissions, PERMISSIONS.DASHBOARD_READ) ||
-      stages.some((st) => hasPermission(actorPermissions, st.requiredPermission));
+    const globalRead = hasGlobalOrderRead(actorPermissions);
+    const permittedStageKeys = globalRead ? [] : getPermittedStageKeys(actorPermissions, stages);
 
-    if (!canViewOrders) {
+    if (!globalRead && permittedStageKeys.length === 0) {
       throw new AppError({
         status: 403,
         code: 'FORBIDDEN',
@@ -163,6 +200,29 @@ export const orderService = {
     }
 
     const statusParam = query.status && query.status !== 'all' ? query.status.toLowerCase() : null;
+    if (!globalRead) {
+      const requestedStage =
+        statusParam && !['cancelled', 'dispatched', 'active'].includes(statusParam)
+          ? statusParam
+          : !statusParam && query.stage && query.stage !== 'all'
+            ? query.stage.toLowerCase()
+            : null;
+      if (requestedStage && !permittedStageKeys.includes(requestedStage)) {
+        throw new AppError({
+          status: 403,
+          code: 'FORBIDDEN',
+          message: `You do not have permission to view orders in the ${requestedStage} process.`,
+        });
+      }
+      andClauses.push({
+        $or: [
+          { stageKey: { $in: permittedStageKeys } },
+          { activeStageKeys: { $in: permittedStageKeys } },
+          { 'processFlow.stageKey': { $in: permittedStageKeys } },
+        ],
+      });
+    }
+
     if (statusParam === 'cancelled') {
       andClauses.push({ status: 'CANCELLED' });
     } else if (statusParam === 'dispatched') {
@@ -410,12 +470,8 @@ export const orderService = {
     orderId: string,
   ): Promise<SalesOrderDetailDto> {
     const stages = await stageRepository.findAll();
-    const canView =
-      hasPermission(actorPermissions, PERMISSIONS.ORDERS_READ) ||
-      hasPermission(actorPermissions, PERMISSIONS.DASHBOARD_READ) ||
-      stages.some((st) => hasPermission(actorPermissions, st.requiredPermission));
-
-    if (!canView) {
+    const globalRead = hasGlobalOrderRead(actorPermissions);
+    if (!globalRead && getPermittedStageKeys(actorPermissions, stages).length === 0) {
       throw new AppError({
         status: 403,
         code: 'FORBIDDEN',
@@ -428,6 +484,13 @@ export const orderService = {
       throw new AppError({ status: 404, code: 'NOT_FOUND', message: 'Order not found.' });
     }
     assertPlantAccess(actor, existing.plant, 'You cannot view orders outside your assigned plant.');
+    if (!canActorViewOrder(existing, stages, actorPermissions)) {
+      throw new AppError({
+        status: 403,
+        code: 'FORBIDDEN',
+        message: 'You do not have permission to view this order.',
+      });
+    }
 
     const stage = stages.find((s) => s.key === existing.stageKey);
     return mapOrderDocToDetailDto(existing, stage, actorPermissions, stages);
@@ -894,12 +957,8 @@ export const orderService = {
     input: AddOrderCommentInput,
   ): Promise<SalesOrderDetailDto> {
     const stages = await stageRepository.findAll();
-    const canComment =
-      hasPermission(actorPermissions, PERMISSIONS.ORDERS_READ) ||
-      hasPermission(actorPermissions, PERMISSIONS.DASHBOARD_READ) ||
-      stages.some((st) => hasPermission(actorPermissions, st.requiredPermission));
-
-    if (!canComment) {
+    const globalRead = hasGlobalOrderRead(actorPermissions);
+    if (!globalRead && getPermittedStageKeys(actorPermissions, stages).length === 0) {
       throw new AppError({
         status: 403,
         code: 'FORBIDDEN',
@@ -917,6 +976,13 @@ export const orderService = {
         existing.plant,
         'You cannot comment on orders outside your assigned plant.',
       );
+      if (!canActorViewOrder(existing, stages, actorPermissions)) {
+        throw new AppError({
+          status: 403,
+          code: 'FORBIDDEN',
+          message: 'You do not have permission to comment on this order.',
+        });
+      }
 
       const now = new Date();
       const updated = await orderRepository.appendComment(

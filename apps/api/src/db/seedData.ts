@@ -731,7 +731,7 @@ export const DEMO_STAGES: readonly SeedStage[] = [
 ];
 
 export const DEMO_ROLE_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
-  qa: ['pis:read', 'qc:read'],
+  qa: ['pis:read', 'pis:update', 'qc:read'],
   qc: ['qc:read', 'qc:update'],
   designer: ['artwork:read', 'artwork:update'],
   ppmc: ['pis:read', 'pis:update', 'pm_supply:read', 'pm_supply:update'],

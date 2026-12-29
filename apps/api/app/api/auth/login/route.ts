@@ -36,8 +36,12 @@ export async function POST(request: Request) {
     const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
     const userAgent = request.headers.get('user-agent') || '';
     const { session, rawToken } = await authService.login(input, { ip, userAgent });
+    // Cross-site static frontends (e.g. separate *.onrender.com domains) may have third-party
+    // cookies blocked on mobile WebKit/browsers; return opaque session token for Bearer fallback.
+    const responseSession =
+      env.cookieSameSite === 'none' ? { ...session, sessionToken: rawToken } : session;
 
-    return jsonOk(session, {
+    return jsonOk(responseSession, {
       headers: {
         ...securityHeaders,
         'Set-Cookie': serializeSessionCookie(
