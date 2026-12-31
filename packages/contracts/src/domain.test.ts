@@ -18,28 +18,34 @@ describe('domain request contracts', () => {
     ).toThrow();
   });
 
-  it('enforces strong password policy on change-password', () => {
+  it('accepts simple passwords of at least 7 characters without complexity rules', () => {
     expect(
       ChangePasswordRequestSchema.parse({
         currentPassword: 'OldPassword1!',
-        newPassword: 'NewStrongPassword9#',
+        newPassword: 'sanolet',
+      }),
+    ).toBeTruthy();
+    expect(
+      ChangePasswordRequestSchema.parse({
+        currentPassword: 'OldPassword1!',
+        newPassword: '1234567',
       }),
     ).toBeTruthy();
     expect(() =>
       ChangePasswordRequestSchema.parse({
         currentPassword: 'old',
-        newPassword: 'weak',
+        newPassword: 'short6',
       }),
-    ).toThrow();
+    ).toThrow(/7 characters/i);
     expect(() =>
       ChangePasswordRequestSchema.parse({
-        currentPassword: 'SamePassword1!',
-        newPassword: 'SamePassword1!',
+        currentPassword: 'Same123',
+        newPassword: 'Same123',
       }),
     ).toThrow();
   });
 
-  it('validates user list, create, and update schemas strictly', () => {
+  it('validates user list, create, and update schemas strictly including email update', () => {
     expect(UserListQuerySchema.parse({})).toEqual({
       page: 1,
       limit: 20,
@@ -59,6 +65,15 @@ describe('domain request contracts', () => {
       roleId: '507f1f77bcf86cd799439011',
       plantScope: 'Beta',
     });
+    const missingRole = CreateUserRequestSchema.safeParse({
+      name: 'Dr. Priya Patel',
+      email: 'priya@sanolet.com',
+      roleId: '',
+    });
+    expect(missingRole.success).toBe(false);
+    if (!missingRole.success) {
+      expect(missingRole.error.issues[0]?.message).toBe('Please select a role');
+    }
     expect(() =>
       UpdateUserRequestSchema.parse({
         name: 'Renamed',
@@ -67,9 +82,16 @@ describe('domain request contracts', () => {
     expect(
       UpdateUserRequestSchema.parse({
         name: 'Renamed',
+        email: ' UPDATED@Sanolet.com ',
         version: 2,
       }),
-    ).toEqual({ name: 'Renamed', version: 2 });
+    ).toEqual({ name: 'Renamed', email: 'updated@sanolet.com', version: 2 });
+    expect(() =>
+      UpdateUserRequestSchema.parse({
+        email: 'not-an-email',
+        version: 2,
+      }),
+    ).toThrow();
   });
 
   it('validates role and dashboard query schemas including dynamic process permissions', () => {

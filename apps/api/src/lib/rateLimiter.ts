@@ -3,7 +3,7 @@ interface Bucket {
   resetAt: number;
 }
 
-const WINDOW_MS = 15 * 60 * 1000;
+const WINDOW_MS = 1 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
 const buckets = new Map<string, Bucket>();
 
@@ -28,4 +28,13 @@ export function checkLoginRateLimit(
 
 export function resetLoginRateLimit(key: string): void {
   buckets.delete(key);
+}
+
+export function resetLoginRateLimitByEmail(email: string): void {
+  const suffix = `:${email.trim().toLowerCase()}`;
+  for (const key of buckets.keys()) {
+    if (key.endsWith(suffix)) {
+      buckets.delete(key);
+    }
+  }
 }

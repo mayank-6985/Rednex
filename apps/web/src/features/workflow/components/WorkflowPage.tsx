@@ -350,6 +350,7 @@ export function WorkflowPage() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingStage, setEditingStage] = useState<StageDefinitionDto | null>(null);
   const [editorError, setEditorError] = useState<string | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<StageDefinitionDto | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StageDefinitionDto | null>(null);
 
   const orderedStages = useMemo(
@@ -613,6 +614,7 @@ export function WorkflowPage() {
         },
         {
           onSuccess: () => {
+            setArchiveTarget(null);
             setDeleteTarget(null);
             toast.success(
               nextActive
@@ -838,7 +840,7 @@ export function WorkflowPage() {
                     onMove={handleMove}
                     onToggleParallel={handleToggleParallel}
                     onEdit={openEditDialog}
-                    onArchive={(st) => handleArchiveToggle(st, false)}
+                    onArchive={(st) => setArchiveTarget(st)}
                     onDelete={(st) => setDeleteTarget(st)}
                     onSaveTargetDays={(id, days) => {
                       if (!Number.isInteger(days) || days < 1 || days > 365) {
@@ -978,6 +980,39 @@ export function WorkflowPage() {
         onSubmitCreate={handleCreateSubmit}
         onSubmitUpdate={handleUpdateSubmit}
       />
+
+      {/* Archive Confirmation Dialog */}
+      <Dialog
+        open={Boolean(archiveTarget)}
+        onOpenChange={(open) => !open && setArchiveTarget(null)}
+      >
+        <DialogContent>
+          <DialogTitle>Archive &ldquo;{archiveTarget?.label ?? 'process'}&rdquo;?</DialogTitle>
+          <DialogDescription>
+            Archiving hides this process from the navigation sidebar and new orders while preserving
+            historical order records
+            {archiveTarget && (archiveTarget.orderCount ?? 0) > 0
+              ? ` (${archiveTarget.orderCount} ${archiveTarget.orderCount === 1 ? 'order references' : 'orders reference'} this step)`
+              : ''}
+            . You can restore it anytime from Archived Processes.
+          </DialogDescription>
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={() => setArchiveTarget(null)}>
+              Cancel
+            </Button>
+            {archiveTarget && (
+              <Button
+                type="button"
+                disabled={updateMutation.isPending}
+                onClick={() => handleArchiveToggle(archiveTarget, false)}
+              >
+                <Archive className="h-4 w-4" aria-hidden="true" />
+                {updateMutation.isPending ? 'Archiving...' : 'Archive process'}
+              </Button>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Delete / Archive Guard Dialog */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>

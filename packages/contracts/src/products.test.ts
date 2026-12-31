@@ -394,5 +394,28 @@ describe('Product Master contracts', () => {
         },
       }).success,
     ).toBe(false);
+
+    // Friendly human-readable select messages instead of Zod's default enum errors
+    const emptySelects = CreateProductBrandInputSchema.safeParse({
+      plant: '',
+      productType: '',
+      isBrandNameAvailable: false,
+      genericName: 'Paracetamol',
+      packageStyle: '10x10',
+      manufacturerId: '',
+      hasLicenceNo: true,
+      hasNeutralCode: false,
+      packagingOptions: basePackagingNo,
+    });
+    expect(emptySelects.success).toBe(false);
+    if (!emptySelects.success) {
+      const messages = emptySelects.error.issues.map((i) => i.message);
+      expect(messages).toContain('Please select a plant');
+      expect(messages).toContain('Please select a product type');
+      expect(messages).toContain('Please select a manufacturer');
+      expect(messages).toContain('Please select a market');
+      expect(messages).toContain('Please select shelf life');
+      expect(messages.join(' ')).not.toMatch(/Invalid enum value/i);
+    }
   });
 });

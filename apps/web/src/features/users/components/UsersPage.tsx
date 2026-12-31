@@ -5,6 +5,7 @@ import {
   PERMISSIONS,
   type PlantScope,
   type RoleDto,
+  UpdateUserRequestSchema,
   type UserDto,
   type UserSortBy,
 } from '@sanolet/contracts';
@@ -351,6 +352,7 @@ function EditUserDialog({
 }) {
   const updateMutation = useUpdateUser();
   const [name, setName] = useState(user?.name ?? '');
+  const [email, setEmail] = useState(user?.email ?? '');
   const [roleId, setRoleId] = useState(user?.roleId ?? '');
   const [plantScope, setPlantScope] = useState<PlantScope>(user?.plantScope ?? 'All');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -360,15 +362,21 @@ function EditUserDialog({
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     setErrorMsg(null);
+    const parsed = UpdateUserRequestSchema.safeParse({
+      name: name.trim(),
+      email: email.trim(),
+      roleId: roleId || undefined,
+      plantScope,
+      version: user.version,
+    });
+    if (!parsed.success) {
+      setErrorMsg(parsed.error.issues[0]?.message ?? 'Please check user details.');
+      return;
+    }
     updateMutation.mutate(
       {
         userId: user.id,
-        payload: {
-          name: name.trim() || undefined,
-          roleId: roleId || undefined,
-          plantScope,
-          version: user.version,
-        },
+        payload: parsed.data,
       },
       {
         onSuccess: (updated) => {
@@ -398,12 +406,25 @@ function EditUserDialog({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+        <form onSubmit={handleSubmit} className="mt-5 space-y-4" noValidate>
           <div className="space-y-1.5">
             <label htmlFor="edit-name" className="block text-xs font-semibold text-ink">
               Full name
             </label>
             <Input id="edit-name" value={name} onChange={(e) => setName(e.target.value)} required />
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="edit-email" className="block text-xs font-semibold text-ink">
+              Email address
+            </label>
+            <Input
+              id="edit-email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

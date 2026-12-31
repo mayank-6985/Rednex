@@ -522,4 +522,16 @@ describe('Sales Order creation, dynamic process cards, RBAC isolation, comments 
       expect(within(prodCard).getByText('In progress')).toBeInTheDocument();
     });
   });
+
+  it('displays human-readable validation messages when plant or product type are not selected on NewOrderPage', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderWithProviders(<OrdersRoutes />, { route: '/orders/new' });
+
+    expect(await screen.findByRole('heading', { name: /new sales order/i })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /create order/i }));
+
+    expect((await screen.findAllByText('Please select a plant')).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Please select a product type')).toBeInTheDocument();
+    expect(screen.queryByText(/invalid enum value/i)).not.toBeInTheDocument();
+  });
 });

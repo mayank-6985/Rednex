@@ -12,13 +12,17 @@ import {
   verifyPassword,
 } from '@/lib/crypto';
 import { AppError } from '@/lib/errors';
-import { checkLoginRateLimit, resetLoginRateLimit } from '@/lib/rateLimiter';
+import {
+  checkLoginRateLimit,
+  resetLoginRateLimit,
+  resetLoginRateLimitByEmail,
+} from '@/lib/rateLimiter';
 import { roleRepository } from '@/repositories/role.repository';
 import { sessionRepository } from '@/repositories/session.repository';
 import { userRepository } from '@/repositories/user.repository';
 
 const MAX_FAILED_ATTEMPTS = 5;
-const LOCKOUT_MS = 15 * 60 * 1000;
+const LOCKOUT_MS = 1 * 60 * 1000;
 export const SESSION_TTL_SECONDS = 8 * 60 * 60;
 
 export const authService = {
@@ -32,7 +36,7 @@ export const authService = {
       throw new AppError({
         status: 429,
         code: 'RATE_LIMITED',
-        message: 'Too many login attempts. Please wait 15 minutes and try again.',
+        message: 'Too many login attempts. Please wait 1 minute and try again.',
       });
     }
 
@@ -49,13 +53,16 @@ export const authService = {
       throw new AppError({
         status: 423,
         code: 'ACCOUNT_LOCKED',
-        message: 'Account temporarily locked after repeated failed attempts. Try again later.',
+        message:
+          'Account temporarily locked after repeated failed attempts. Please wait 1 minute and try again.',
       });
     }
 
     const valid = await verifyPassword(user.passwordHash, input.password);
     if (!valid) {
-      const nextFailures = user.failedLoginAttempts + 1;
+      const priorFailures =
+        user.lockedUntil && user.lockedUntil.getTime() <= Date.now() ? 0 : user.failedLoginAttempts;
+      const nextFailures = priorFailures + 1;
       const lockedUntil =
         nextFailures >= MAX_FAILED_ATTEMPTS ? new Date(Date.now() + LOCKOUT_MS) : null;
       await userRepository.updateLoginFailure(user._id, nextFailures, lockedUntil);
@@ -133,5 +140,6 @@ export const authService = {
     }
     const passwordHash = await hashPassword(input.newPassword);
     await userRepository.updatePassword(user._id, passwordHash, false);
+    resetLoginRateLimitByEmail(user.email);
   },
 };

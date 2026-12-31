@@ -120,10 +120,11 @@ export const userRepository = {
   ) {
     await UserModel.updateOne({ _id: userId }, { $set: { failedLoginAttempts, lockedUntil } });
   },
-  async clearLoginFailures(userId: Types.ObjectId) {
+  async clearLoginFailures(userId: Types.ObjectId, session?: mongoose.ClientSession) {
     await UserModel.updateOne(
       { _id: userId },
       { $set: { failedLoginAttempts: 0, lockedUntil: null } },
+      { session },
     );
   },
   async updatePassword(
@@ -134,7 +135,15 @@ export const userRepository = {
   ) {
     return UserModel.findByIdAndUpdate(
       userId,
-      { $set: { passwordHash, mustChangePassword }, $inc: { __v: 1 } },
+      {
+        $set: {
+          passwordHash,
+          mustChangePassword,
+          failedLoginAttempts: 0,
+          lockedUntil: null,
+        },
+        $inc: { __v: 1 },
+      },
       { new: true, session },
     ).lean<UserDoc | null>();
   },

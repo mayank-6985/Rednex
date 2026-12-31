@@ -1,4 +1,5 @@
 import {
+  type AuthSessionDto,
   type CreateUserRequest,
   type SortOrder,
   type UpdateUserRequest,
@@ -12,6 +13,7 @@ import {
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { authQueryKeys } from '@/features/auth/hooks/useAuth';
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue';
 import {
   createUser,
@@ -131,8 +133,25 @@ export function useUpdateUser() {
   return useMutation({
     mutationFn: ({ userId, payload }: { userId: string; payload: UpdateUserRequest }) =>
       updateUser(userId, payload),
-    onSuccess: () => {
+    onSuccess: (updated) => {
+      queryClient.setQueryData<AuthSessionDto>(authQueryKeys.me(), (prev) => {
+        if (!prev || prev.user.id !== updated.id) return prev;
+        return {
+          ...prev,
+          user: {
+            ...prev.user,
+            name: updated.name,
+            email: updated.email,
+            roleId: updated.roleId,
+            roleKey: updated.roleKey,
+            roleName: updated.roleName,
+            plantScope: updated.plantScope,
+            status: updated.status,
+          },
+        };
+      });
       void queryClient.invalidateQueries({ queryKey: usersQueryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: authQueryKeys.me() });
     },
   });
 }

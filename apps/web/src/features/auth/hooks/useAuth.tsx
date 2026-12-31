@@ -57,6 +57,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loginMutation = useMutation({
     mutationFn: (payload: LoginRequest) => login(payload),
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: authQueryKeys.me() });
+    },
     onSuccess: (session) => {
       queryClient.setQueryData(authQueryKeys.me(), session);
     },
@@ -66,7 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     mutationFn: async () => {
       await logout();
     },
-    onSuccess: () => {
+    onSettled: () => {
       clearAuthTokens();
       queryClient.clear();
       void navigate('/login', { replace: true });

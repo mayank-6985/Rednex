@@ -15,6 +15,7 @@ import { withTransaction } from '@/db/transaction';
 import { generateTemporaryPassword, hashPassword } from '@/lib/crypto';
 import { AppError, isDuplicateKeyError, isVersionError } from '@/lib/errors';
 import { buildPaginationMeta, escapeRegex } from '@/lib/queryHelpers';
+import { resetLoginRateLimitByEmail } from '@/lib/rateLimiter';
 import { type RoleDoc, roleRepository } from '@/repositories/role.repository';
 import { sessionRepository } from '@/repositories/session.repository';
 import { toUserDto, type UserDoc, userRepository } from '@/repositories/user.repository';
@@ -183,6 +184,7 @@ export const userService = {
         }
 
         if (input.name !== undefined) doc.name = input.name;
+        if (input.email !== undefined) doc.email = input.email.trim().toLowerCase();
         if (input.roleId !== undefined && nextRole) doc.roleId = nextRole._id;
         if (input.plantScope !== undefined) doc.plantScope = input.plantScope;
         await doc.save({ session });
@@ -190,6 +192,14 @@ export const userService = {
         return toUserDto(doc.toObject<UserDoc>(), nextRole);
       });
     } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        throw new AppError({
+          status: 409,
+          code: 'EMAIL_ALREADY_EXISTS',
+          message: 'A user with this email address already exists.',
+          fieldErrors: { email: ['Email address is already registered.'] },
+        });
+      }
       if (isVersionError(err)) {
         throw new AppError({
           status: 409,
@@ -206,7 +216,7 @@ export const userService = {
     userId: string,
     input: UpdateUserStatusRequest,
   ): Promise<UserDto> {
-    return withTransaction(async (session) => {
+    const result = await withTransaction(async (session) => {
       const target = await userRepository.findById(userId, session);
       if (!target) {
         throw new AppError({ status: 404, code: 'NOT_FOUND', message: 'User not found.' });
@@ -243,25 +253,34 @@ export const userService = {
       const updated = await userRepository.updateStatus(target._id, input.status, session);
       if (input.status === 'inactive') {
         await sessionRepository.deleteAllForUser(target._id, session);
+      } else {
+        await userRepository.clearLoginFailures(target._id, session);
       }
 
-      return toUserDto(updated!, role);
+      return { dto: toUserDto(updated!, role), email: target.email };
     });
+
+    if (input.status === 'active') {
+      resetLoginRateLimitByEmail(result.email);
+    }
+    return result.dto;
   },
 
   async resetPassword(_actor: AuthUserDto, userId: string): Promise<ResetPasswordResponseDto> {
     const temporaryPassword = generateTemporaryPassword();
     const passwordHash = await hashPassword(temporaryPassword);
 
-    await withTransaction(async (session) => {
+    const targetEmail = await withTransaction(async (session) => {
       const target = await userRepository.findById(userId, session);
       if (!target) {
         throw new AppError({ status: 404, code: 'NOT_FOUND', message: 'User not found.' });
       }
       await userRepository.updatePassword(target._id, passwordHash, true, session);
       await sessionRepository.deleteAllForUser(target._id, session);
+      return target.email;
     });
 
+    resetLoginRateLimitByEmail(targetEmail);
     return { userId, temporaryPassword, mustChangePassword: true };
   },
 };

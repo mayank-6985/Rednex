@@ -418,8 +418,10 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
       }),
     );
     expect([423, 429]).toContain(lockedRes.status);
+    const lockedJson = (await lockedRes.json()) as { error?: { message?: string } };
+    expect(lockedJson.error?.message).toMatch(/1 minute/i);
 
-    // Clearing IP rate-limiter surfaces DB account lockout (423) directly
+    // Clearing IP rate-limiter surfaces DB account lockout (423) directly with 1-minute hold
     resetLoginRateLimit('127.0.0.1:priya.nair@sanolet.com');
     const dbLockedRes = await loginPost(
       makeReq('http://127.0.0.1:3001/api/auth/login', {
@@ -428,6 +430,25 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
       }),
     );
     expect(dbLockedRes.status).toBe(423);
+    const dbLockedJson = (await dbLockedRes.json()) as { error?: { message?: string } };
+    expect(dbLockedJson.error?.message).toMatch(/1 minute/i);
+
+    // Admin resetting locked user's password immediately clears DB lockout & rate limit
+    const priyaDoc = await UserModel.findOne({ email: 'priya.nair@sanolet.com' }).lean();
+    const adminForReset = await loginAs('admin@sanolet.com', 'AdminPassword1!');
+    const unlockReset = await userResetPasswordPost(
+      makeReq(`http://127.0.0.1:3001/api/users/${priyaDoc!._id.toHexString()}/reset-password`, {
+        method: 'POST',
+        auth: adminForReset,
+      }),
+      { params: Promise.resolve({ id: priyaDoc!._id.toHexString() }) },
+    );
+    expect(unlockReset.status).toBe(200);
+    const unlockJson = (await unlockReset.json()) as { data: { temporaryPassword: string } };
+    await loginAs('priya.nair@sanolet.com', unlockJson.data.temporaryPassword);
+    await logoutPost(
+      makeReq('http://127.0.0.1:3001/api/auth/logout', { method: 'POST', auth: adminForReset }),
+    );
 
     // Unknown email returns generic 401
     expect(
@@ -1233,17 +1254,103 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     );
     expect(staleEdit.status).toBe(409);
 
-    // Successful edit with matching version
+    // Successful edit with matching version including normalized email update & duplicate check
     const currentDoc = await UserModel.findById(createdUser.id).lean();
+    const dupEmailEdit = await userPatch(
+      makeReq(`http://127.0.0.1:3001/api/users/${createdUser.id}`, {
+        method: 'PATCH',
+        auth: admin,
+        body: { email: 'admin@sanolet.com', version: currentDoc!.__v },
+      }),
+      { params: Promise.resolve({ id: createdUser.id }) },
+    );
+    expect(dupEmailEdit.status).toBe(409);
+
     const validEdit = await userPatch(
       makeReq(`http://127.0.0.1:3001/api/users/${createdUser.id}`, {
         method: 'PATCH',
         auth: admin,
-        body: { name: 'Dr. Race Updated', plantScope: 'General', version: currentDoc!.__v },
+        body: {
+          name: 'Dr. Race Updated',
+          email: 'race.updated@sanolet.com',
+          plantScope: 'General',
+          version: currentDoc!.__v,
+        },
       }),
       { params: Promise.resolve({ id: createdUser.id }) },
     );
     expect(validEdit.status).toBe(200);
+    const validEditJson = UserDtoSchema.parse(((await validEdit.json()) as { data: unknown }).data);
+    expect(validEditJson.email).toBe('race.updated@sanolet.com');
+
+    // Scenario #4 & #7 regression: reset temp password -> change to simple 7-char or Anjali@123 -> login -> logout -> admin updates role perms -> re-login succeeds
+    const anjaliDoc = await UserModel.findOne({ email: 'anjali.rao@sanolet.com' }).lean();
+    expect(anjaliDoc).toBeTruthy();
+    const anjaliResetRes = await userResetPasswordPost(
+      makeReq(`http://127.0.0.1:3001/api/users/${anjaliDoc!._id.toHexString()}/reset-password`, {
+        method: 'POST',
+        auth: admin,
+      }),
+      { params: Promise.resolve({ id: anjaliDoc!._id.toHexString() }) },
+    );
+    expect(anjaliResetRes.status).toBe(200);
+    const anjaliTemp = ((await anjaliResetRes.json()) as { data: { temporaryPassword: string } })
+      .data.temporaryPassword;
+
+    const anjaliFirstSession = await loginAs('anjali.rao@sanolet.com', anjaliTemp);
+    const simplePwdChange = await changePasswordPost(
+      makeReq('http://127.0.0.1:3001/api/auth/change-password', {
+        method: 'POST',
+        auth: anjaliFirstSession,
+        body: { currentPassword: anjaliTemp, newPassword: 'Anjali@123' },
+      }),
+      emptyCtx,
+    );
+    expect(simplePwdChange.status).toBe(200);
+
+    const anjaliSecondSession = await loginAs('anjali.rao@sanolet.com', 'Anjali@123');
+    await logoutPost(
+      makeReq('http://127.0.0.1:3001/api/auth/logout', {
+        method: 'POST',
+        auth: anjaliSecondSession,
+      }),
+    );
+
+    const drRole = await RoleModel.findById(anjaliDoc!.roleId).lean();
+    const permUpdateRes = await rolePatch(
+      makeReq(`http://127.0.0.1:3001/api/roles/${drRole!._id.toHexString()}`, {
+        method: 'PATCH',
+        auth: admin,
+        body: {
+          description: drRole!.description,
+          permissions: ['daily_reports:read', 'daily_reports:create', 'orders:read'],
+        },
+      }),
+      { params: Promise.resolve({ id: drRole!._id.toHexString() }) },
+    );
+    expect(permUpdateRes.status).toBe(200);
+
+    const anjaliAfterPermChange = await loginAs('anjali.rao@sanolet.com', 'Anjali@123');
+    const anjaliMeRes = await meGet(
+      makeReq('http://127.0.0.1:3001/api/auth/me', { auth: anjaliAfterPermChange }),
+      emptyCtx,
+    );
+    expect(anjaliMeRes.status).toBe(200);
+    const anjaliMeParsed = AuthSessionDtoSchema.parse(
+      ((await anjaliMeRes.json()) as { data: unknown }).data,
+    );
+    expect(anjaliMeParsed.user.permissions).toContain('orders:read');
+
+    const simple7Res = await changePasswordPost(
+      makeReq('http://127.0.0.1:3001/api/auth/change-password', {
+        method: 'POST',
+        auth: anjaliAfterPermChange,
+        body: { currentPassword: 'Anjali@123', newPassword: 'anjali7' },
+      }),
+      emptyCtx,
+    );
+    expect(simple7Res.status).toBe(200);
+    await loginAs('anjali.rao@sanolet.com', 'anjali7');
 
     // Deactivating immediately revokes active sessions
     const deactivateRes = await userStatusPatch(
@@ -1325,7 +1432,7 @@ describe('Next.js API integration suite (MongoMemoryReplSet)', () => {
     expect(listRes.status).toBe(200);
     const listBody = (await listRes.json()) as { data: unknown[]; meta: { total: number } };
     expect(listBody.meta.total).toBe(1);
-    expect(UserDtoSchema.parse(listBody.data[0]).email).toBe('race@sanolet.com');
+    expect(UserDtoSchema.parse(listBody.data[0]).email).toBe('race.updated@sanolet.com');
 
     const badRoleFilter = await usersGet(
       makeReq('http://127.0.0.1:3001/api/users?roleId=not-an-objectid', { auth: admin }),
