@@ -1,13 +1,15 @@
 import { z } from 'zod';
 import {
-  ObjectIdStringSchema,
+  OBJECT_ID_REGEX,
   PaginationQuerySchema,
   PlantFilterSchema,
   PlantSchema,
   SafeSearchStringSchema,
 } from './common.js';
 
-export const ProductTypeSchema = z.enum(['Tablet', 'Capsule', 'Dry Syrup', 'Liquid', 'External']);
+export const ProductTypeSchema = z.enum(['Tablet', 'Capsule', 'Dry Syrup', 'Liquid', 'External'], {
+  errorMap: () => ({ message: 'Please select a product type' }),
+});
 export type ProductType = z.infer<typeof ProductTypeSchema>;
 
 export const PLANT_PRODUCT_TYPES: Record<'Beta' | 'General', readonly ProductType[]> = {
@@ -15,35 +17,46 @@ export const PLANT_PRODUCT_TYPES: Record<'Beta' | 'General', readonly ProductTyp
   General: ['Tablet', 'Capsule', 'Liquid', 'External'],
 };
 
-export const BottleTypeSchema = z.enum(['Glass', 'HDPE', 'PET']);
+export const BottleTypeSchema = z.enum(['Glass', 'HDPE', 'PET'], {
+  errorMap: () => ({ message: 'Please select bottle type' }),
+});
 export type BottleType = z.infer<typeof BottleTypeSchema>;
 
-export const CapTypeSchema = z.enum(['Plastic', 'ROPP']);
+export const CapTypeSchema = z.enum(['Plastic', 'ROPP'], {
+  errorMap: () => ({ message: 'Please select cap type' }),
+});
 export type CapType = z.infer<typeof CapTypeSchema>;
 
-export const CapPrintModeSchema = z.enum(['Plain', 'Printed']);
+export const CapPrintModeSchema = z.enum(['Plain', 'Printed'], {
+  errorMap: () => ({ message: 'Please select Plain or Printed' }),
+});
 export type CapPrintMode = z.infer<typeof CapPrintModeSchema>;
 
-export const CapDiameterSchema = z.enum(['25', '28', 'Other']);
+export const CapDiameterSchema = z.enum(['25', '28', 'Other'], {
+  errorMap: () => ({ message: 'Please select diameter of cap' }),
+});
 export type CapDiameter = z.infer<typeof CapDiameterSchema>;
 
-export const ExternalPropertySchema = z.enum(['Gel', 'Cream', 'Ointment', 'Lotion']);
+export const ExternalPropertySchema = z.enum(['Gel', 'Cream', 'Ointment', 'Lotion'], {
+  errorMap: () => ({ message: 'Please select external property' }),
+});
 export type ExternalProperty = z.infer<typeof ExternalPropertySchema>;
 
-export const ExternalContainerTypeSchema = z.enum(['Lamitube', 'Jar']);
+export const ExternalContainerTypeSchema = z.enum(['Lamitube', 'Jar'], {
+  errorMap: () => ({ message: 'Please select container type' }),
+});
 export type ExternalContainerType = z.infer<typeof ExternalContainerTypeSchema>;
 
-export const MarketTypeSchema = z.enum(['Domestic', 'Export']);
+export const MarketTypeSchema = z.enum(['Domestic', 'Export'], {
+  errorMap: () => ({ message: 'Please select a market' }),
+});
 export type MarketType = z.infer<typeof MarketTypeSchema>;
 
 export const SHELF_LIFE_MONTHS_OPTIONS = [12, 18, 24, 36, 48] as const;
-export const ShelfLifeMonthsSchema = z.union([
-  z.literal(12),
-  z.literal(18),
-  z.literal(24),
-  z.literal(36),
-  z.literal(48),
-]);
+export const ShelfLifeMonthsSchema = z.union(
+  [z.literal(12), z.literal(18), z.literal(24), z.literal(36), z.literal(48)],
+  { errorMap: () => ({ message: 'Please select shelf life' }) },
+);
 export type ShelfLifeMonths = z.infer<typeof ShelfLifeMonthsSchema>;
 
 export const ProductStatusSchema = z.enum(['active', 'inactive']);
@@ -181,8 +194,14 @@ const ProductBrandCoreSchema = z
     packageStyle: z.string().trim().min(1, 'Package style is required').max(80),
 
     // Tablet & Capsule master references
-    packingMasterId: ObjectIdStringSchema.optional(),
-    tabletShapeMasterId: ObjectIdStringSchema.optional(),
+    packingMasterId: z
+      .string()
+      .regex(OBJECT_ID_REGEX, 'Please select packing type & size')
+      .optional(),
+    tabletShapeMasterId: z
+      .string()
+      .regex(OBJECT_ID_REGEX, 'Please select tablet shape & size')
+      .optional(),
 
     // Capsule-only specs
     capsuleSize: z.string().trim().max(60).optional(),
@@ -199,7 +218,10 @@ const ProductBrandCoreSchema = z
     externalSpec: ExternalSpecSchema.optional(),
 
     // Manufacturer & compliance disclosures
-    manufacturerId: ObjectIdStringSchema,
+    manufacturerId: z
+      .string()
+      .min(1, 'Please select a manufacturer')
+      .regex(OBJECT_ID_REGEX, 'Please select a valid manufacturer'),
     hasLicenceNo: z.boolean(),
     hasNeutralCode: z.boolean(),
 

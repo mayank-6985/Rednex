@@ -109,6 +109,25 @@ describe('Sales Order contracts & pure helpers', () => {
       shelfLifeMonths: 36,
     });
     expect(validDrySyrup.success).toBe(true);
+
+    const emptySelects = CreateSalesOrderInputSchema.safeParse({
+      plant: '',
+      productType: '',
+      orderDate: '2026-12-15',
+      partyName: '',
+      productId: '',
+      qtyNos: 0,
+      shelfLifeMonths: 24,
+    });
+    expect(emptySelects.success).toBe(false);
+    if (!emptySelects.success) {
+      const messages = emptySelects.error.issues.map((i) => i.message);
+      expect(messages).toContain('Please select a plant');
+      expect(messages).toContain('Please select a product type');
+      expect(messages).toContain('Please enter party name');
+      expect(messages).toContain('Please select a brand');
+      expect(messages.join(' ')).not.toMatch(/Invalid enum value/i);
+    }
   });
 
   it('extends OrdersListQuerySchema with status, fromDate, and toDate filters', () => {

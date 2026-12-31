@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { BrandLockup } from '@/shared/components/BrandLogo';
 import { Button } from '@/shared/components/ui/Button';
-import { Card, Input } from '@/shared/components/ui/primitives';
+import { Card, PasswordInput } from '@/shared/components/ui/primitives';
 import { useToast } from '@/shared/components/ui/Toast';
 import { mapErrorMessage } from '@/shared/lib/utils';
 
@@ -46,8 +46,7 @@ export function ChangePasswordPage() {
         </div>
         <h1 className="mt-4 text-xl font-bold tracking-tight text-ink">Change your password</h1>
         <p className="mt-1.5 text-sm text-ink-muted">
-          Set a new password (10+ characters with uppercase, lowercase, number, and symbol) before
-          continuing.
+          Set a new password (at least 7 characters) before continuing.
         </p>
 
         {changePasswordMutation.isError && (
@@ -69,9 +68,9 @@ export function ChangePasswordPage() {
             <label htmlFor="current-password" className="block text-xs font-semibold text-ink">
               Current password
             </label>
-            <Input
+            <PasswordInput
               id="current-password"
-              type="password"
+              toggleLabel="current entry"
               autoComplete="current-password"
               aria-invalid={Boolean(errors.currentPassword)}
               {...register('currentPassword')}
@@ -85,9 +84,9 @@ export function ChangePasswordPage() {
             <label htmlFor="new-password" className="block text-xs font-semibold text-ink">
               New password
             </label>
-            <Input
+            <PasswordInput
               id="new-password"
-              type="password"
+              toggleLabel="new entry"
               autoComplete="new-password"
               aria-invalid={Boolean(errors.newPassword)}
               {...register('newPassword')}

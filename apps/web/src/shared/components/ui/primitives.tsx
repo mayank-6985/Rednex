@@ -1,3 +1,5 @@
+import { Eye, EyeOff } from 'lucide-react';
+import { type InputHTMLAttributes, useState, type ReactNode } from 'react';
 import type * as React from 'react';
 import { cn } from '@/shared/lib/utils';
 
@@ -13,7 +15,7 @@ export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElemen
   );
 }
 
-export function Input({ className, ...props }: React.InputHTMLAttributes<HTMLInputElement>) {
+export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return (
     <input
       className={cn(
@@ -22,6 +24,34 @@ export function Input({ className, ...props }: React.InputHTMLAttributes<HTMLInp
       )}
       {...props}
     />
+  );
+}
+
+export interface PasswordInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> {
+  toggleLabel?: string;
+}
+
+export function PasswordInput({ className, toggleLabel = 'entry', ...props }: PasswordInputProps) {
+  const [visible, setVisible] = useState(false);
+
+  return (
+    <div className="relative">
+      <Input {...props} type={visible ? 'text' : 'password'} className={cn('pr-12', className)} />
+      <button
+        type="button"
+        onClick={() => setVisible((prev) => !prev)}
+        aria-label={visible ? `Hide ${toggleLabel}` : `Show ${toggleLabel}`}
+        aria-pressed={visible}
+        title={visible ? 'Hide password' : 'Show password'}
+        className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-r-xl text-ink-subtle transition-colors hover:bg-surface-subtle hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-border/80 cursor-pointer"
+      >
+        {visible ? (
+          <EyeOff className="h-4 w-4" aria-hidden="true" />
+        ) : (
+          <Eye className="h-4 w-4" aria-hidden="true" />
+        )}
+      </button>
+    </div>
   );
 }
 
@@ -37,7 +67,7 @@ export function Select({ className, ...props }: React.SelectHTMLAttributes<HTMLS
   );
 }
 
-export function Badge({ className, children }: { className?: string; children: React.ReactNode }) {
+export function Badge({ className, children }: { className?: string; children: ReactNode }) {
   return (
     <span
       className={cn(

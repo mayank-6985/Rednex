@@ -6,13 +6,17 @@ export const ObjectIdStringSchema = z
   .string()
   .regex(OBJECT_ID_REGEX, 'Must be a valid 24-character hex identifier');
 
-export const PlantSchema = z.enum(['Beta', 'General']);
+export const PlantSchema = z.enum(['Beta', 'General'], {
+  errorMap: () => ({ message: 'Please select a plant' }),
+});
 export type Plant = z.infer<typeof PlantSchema>;
 
 export const PlantFilterSchema = z.enum(['All', 'Beta', 'General']).default('All');
 export type PlantFilter = z.infer<typeof PlantFilterSchema>;
 
-export const PlantScopeSchema = z.enum(['All', 'Beta', 'General']);
+export const PlantScopeSchema = z.enum(['All', 'Beta', 'General'], {
+  errorMap: () => ({ message: 'Please select a plant scope' }),
+});
 export type PlantScope = z.infer<typeof PlantScopeSchema>;
 
 export const SortOrderSchema = z.enum(['asc', 'desc']).default('desc');

@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { axe } from 'vitest-axe';
+import { AppRouter } from '@/app/router';
 import { UsersPage } from '@/features/users/components/UsersPage';
 import { resetMockState } from '@/tests/msw/mockDb';
 import { renderWithProviders } from '@/tests/renderWithProviders';
@@ -121,13 +122,18 @@ describe('UsersPage and Roles & Permissions matrix', () => {
     await user.click(within(priyaRow).getByRole('button', { name: /edit dr\. priya nair/i }));
     const editDialog = screen.getByRole('dialog');
     const nameInput = within(editDialog).getByLabelText(/full name/i);
+    const emailInput = within(editDialog).getByLabelText(/email address/i);
+    expect(emailInput).toHaveValue('priya.nair@sanolet.com');
     await user.clear(nameInput);
     await user.type(nameInput, 'Dr. Priya Nair-K');
+    await user.clear(emailInput);
+    await user.type(emailInput, 'priya.k@sanolet.com');
     await user.click(within(editDialog).getByRole('button', { name: /save changes/i }));
 
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent(/updated dr\. priya nair-k/i);
     });
+    expect(within(table).getByText('priya.k@sanolet.com')).toBeInTheDocument();
 
     // Reset password
     const updatedTable = screen.getByRole('table', { name: /users directory/i });
@@ -186,5 +192,26 @@ describe('UsersPage and Roles & Permissions matrix', () => {
         within(screen.getByRole('table', { name: /users directory/i })).getByText('Dr. Priya Nair'),
       ).toBeInTheDocument();
     });
+  });
+
+  it('updates sidebar user profile name immediately when editing the signed-in user', async () => {
+    const user = userEvent.setup();
+    const { container } = renderWithProviders(<AppRouter />, { route: '/users' });
+
+    const table = await screen.findByRole('table', { name: /users directory/i });
+    await user.click(within(table).getByRole('button', { name: /edit arvind deshmukh/i }));
+
+    const dialog = screen.getByRole('dialog');
+    const nameInput = within(dialog).getByLabelText(/full name/i);
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Arvind Deshmukh MD');
+    await user.click(within(dialog).getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/updated arvind deshmukh md/i);
+    });
+    const sidebar = container.querySelector('aside');
+    expect(sidebar).not.toBeNull();
+    expect(within(sidebar!).getByText('Arvind Deshmukh MD')).toBeInTheDocument();
   });
 });

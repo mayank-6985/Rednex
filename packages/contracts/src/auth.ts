@@ -2,14 +2,12 @@ import { z } from 'zod';
 import { PlantScopeSchema } from './common.js';
 import { PermissionSchema } from './permissions.js';
 
-export const StrongPasswordSchema = z
+export const PasswordSchema = z
   .string()
-  .min(10, 'Password must be at least 10 characters')
-  .max(128, 'Password must be 128 characters or fewer')
-  .regex(/[A-Z]/, 'Password must include an uppercase letter')
-  .regex(/[a-z]/, 'Password must include a lowercase letter')
-  .regex(/[0-9]/, 'Password must include a number')
-  .regex(/[^A-Za-z0-9]/, 'Password must include a special character');
+  .min(7, 'Password must be at least 7 characters')
+  .max(128, 'Password must be 128 characters or fewer');
+
+export const StrongPasswordSchema = PasswordSchema;
 
 export const LoginRequestSchema = z
   .object({
@@ -22,7 +20,7 @@ export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 export const ChangePasswordRequestSchema = z
   .object({
     currentPassword: z.string().min(1, 'Current password is required').max(256),
-    newPassword: StrongPasswordSchema,
+    newPassword: PasswordSchema,
   })
   .strict()
   .refine((val) => val.currentPassword !== val.newPassword, {

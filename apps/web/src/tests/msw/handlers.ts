@@ -815,6 +815,13 @@ export const handlers = [
     }
 
     if (parsed.data.name !== undefined) user.name = parsed.data.name;
+    if (parsed.data.email !== undefined) {
+      const normalizedEmail = parsed.data.email.trim().toLowerCase();
+      if (mockState.users.some((u) => u.id !== user.id && u.email === normalizedEmail)) {
+        return fail(409, 'EMAIL_ALREADY_EXISTS', 'A user with this email address already exists.');
+      }
+      user.email = normalizedEmail;
+    }
     if (parsed.data.roleId !== undefined) user.roleId = parsed.data.roleId;
     if (parsed.data.plantScope !== undefined) user.plantScope = parsed.data.plantScope;
     user.version += 1;

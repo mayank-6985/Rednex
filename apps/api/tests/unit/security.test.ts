@@ -13,7 +13,11 @@ import {
   setCachedRolePermissions,
 } from '@/lib/permissionCache';
 import { escapeRegex } from '@/lib/queryHelpers';
-import { checkLoginRateLimit, resetLoginRateLimit } from '@/lib/rateLimiter';
+import {
+  checkLoginRateLimit,
+  resetLoginRateLimit,
+  resetLoginRateLimitByEmail,
+} from '@/lib/rateLimiter';
 import {
   buildSecurityHeaders,
   clearSessionCookie,
@@ -105,14 +109,22 @@ describe('API security, crypto, env, and permission cache unit tests', () => {
     expect(escapeRegex('a.*+?^${}()|[]\\b')).toBe('a\\.\\*\\+\\?\\^\\$\\{\\}\\(\\)\\|\\[\\]\\\\b');
   });
 
-  it('tracks login rate limit per key and allows reset', () => {
+  it('tracks login rate limit per key with 1-minute window and resets cleanly', () => {
     const key = '127.0.0.1:test@sanolet.com';
     resetLoginRateLimit(key);
     for (let i = 0; i < 5; i += 1) {
       expect(checkLoginRateLimit(key, 1_000 + i).allowed).toBe(true);
     }
     expect(checkLoginRateLimit(key, 2_000).allowed).toBe(false);
-    expect(checkLoginRateLimit(key, 2_000 + 16 * 60 * 1000).allowed).toBe(true);
+    expect(checkLoginRateLimit(key, 2_000 + 61 * 1000).allowed).toBe(true);
+    resetLoginRateLimit(key);
+
+    for (let i = 0; i < 5; i += 1) {
+      expect(checkLoginRateLimit(key, 1_000 + i).allowed).toBe(true);
+    }
+    expect(checkLoginRateLimit(key, 2_000).allowed).toBe(false);
+    resetLoginRateLimitByEmail('TEST@sanolet.com');
+    expect(checkLoginRateLimit(key, 2_000).allowed).toBe(true);
     resetLoginRateLimit(key);
   });
 

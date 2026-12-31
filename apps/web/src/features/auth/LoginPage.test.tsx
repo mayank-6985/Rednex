@@ -107,4 +107,45 @@ describe('LoginPage and ChangePasswordPage', () => {
       expect(screen.getByRole('heading', { name: /^dashboard$/i })).toBeInTheDocument();
     });
   });
+
+  it('toggles password visibility via custom eye button and accepts simple 7-character passwords', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AppRouter />, { route: '/login' });
+
+    const passwordInput = await screen.findByLabelText(/^password$/i);
+    expect(passwordInput).toHaveAttribute('type', 'password');
+
+    const toggleBtn = screen.getByRole('button', { name: /show entry/i });
+    await user.click(toggleBtn);
+    expect(passwordInput).toHaveAttribute('type', 'text');
+    expect(toggleBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /hide entry/i })).toBeInTheDocument();
+    await user.click(toggleBtn);
+    expect(passwordInput).toHaveAttribute('type', 'password');
+
+    mockState.users[0]!.mustChangePassword = true;
+    await user.type(screen.getByLabelText(/email address/i), 'admin@sanolet.com');
+    await user.type(passwordInput, 'AdminPassword1!');
+    await user.click(screen.getByRole('button', { name: /sign in/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /change your password/i })).toBeInTheDocument();
+    });
+    expect(screen.getByText(/at least 7 characters/i)).toBeInTheDocument();
+
+    const currentToggle = screen.getByRole('button', { name: /show current entry/i });
+    const newToggle = screen.getByRole('button', { name: /show new entry/i });
+    await user.click(currentToggle);
+    expect(screen.getByLabelText(/current password/i)).toHaveAttribute('type', 'text');
+    await user.click(newToggle);
+    expect(screen.getByLabelText(/new password/i)).toHaveAttribute('type', 'text');
+
+    await user.type(screen.getByLabelText(/current password/i), 'AdminPassword1!');
+    await user.type(screen.getByLabelText(/new password/i), 'sanolet');
+    await user.click(screen.getByRole('button', { name: /update password/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /^dashboard$/i })).toBeInTheDocument();
+    });
+  });
 });

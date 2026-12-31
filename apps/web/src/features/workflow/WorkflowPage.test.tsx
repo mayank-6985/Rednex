@@ -527,5 +527,23 @@ describe('WorkflowPage dynamic sequence & parallel locking', () => {
     const qcRole = mockState.roles.find((r) => r.key === 'qc')!;
     expect(qcRole.permissions).toContain('sterile_filtration:read');
     expect(qcRole.permissions).toContain('sterile_filtration:update');
+
+    // Archive button opens confirmation dialog before archiving
+    await user.click(screen.getByRole('button', { name: /^archive sterile filtration$/i }));
+    const archiveDialog = screen.getByRole('dialog');
+    expect(
+      within(archiveDialog).getByRole('heading', { name: /archive .*sterile filtration.*\?/i }),
+    ).toBeInTheDocument();
+    await user.click(within(archiveDialog).getByRole('button', { name: /^cancel$/i }));
+    expect(screen.getByTestId('stage-row-sterile_filtration')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^archive sterile filtration$/i }));
+    const confirmArchiveDialog = screen.getByRole('dialog');
+    await user.click(
+      within(confirmArchiveDialog).getByRole('button', { name: /archive process/i }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('archived-stage-sterile_filtration')).toBeInTheDocument();
+    });
   });
 });

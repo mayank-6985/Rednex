@@ -61,6 +61,11 @@
   a {
     outline-color: var(--color-primary-accent);
   }
+
+  input[type='password']::-ms-reveal,
+  input[type='password']::-ms-clear {
+    display: none;
+  }
 }
 
 .font-tabular {

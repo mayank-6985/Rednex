@@ -17,7 +17,12 @@ test.describe('Sanolet full-stack E2E (real Next.js API + MongoMemoryReplSet + V
     expect((await page.textContent('body'))?.toLowerCase()).not.toContain('rednex');
 
     await page.getByLabel('Email address').fill('admin@sanolet.com');
-    await page.getByLabel('Password', { exact: true }).fill('AdminPassword1!');
+    const loginPasswordInput = page.getByLabel('Password', { exact: true });
+    await loginPasswordInput.fill('AdminPassword1!');
+    await page.getByRole('button', { name: 'Show entry' }).click();
+    await expect(loginPasswordInput).toHaveAttribute('type', 'text');
+    await page.getByRole('button', { name: 'Hide entry' }).click();
+    await expect(loginPasswordInput).toHaveAttribute('type', 'password');
     await page.getByRole('button', { name: 'Sign in' }).click();
 
     await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
@@ -258,14 +263,14 @@ test.describe('Sanolet full-stack E2E (real Next.js API + MongoMemoryReplSet + V
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page).toHaveURL(/\/change-password$/);
     await page.getByLabel('Current password').fill(tempPassword);
-    await page.getByLabel('New password').fill('FreshE2ePass9#');
+    await page.getByLabel('New password').fill('fresh77');
     await page.getByRole('button', { name: 'Update password' }).click();
     await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
 
     await page.goto('/users');
     await expect(page.getByRole('alert')).toContainText('Access Restricted');
 
-    // Admin deactivates user -> blocked from signing back in
+    // Admin updates QA role permissions and edits user email, user still logs in with fresh77, then deactivates
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.getByLabel('Email address').fill('admin@sanolet.com');
     await page.getByLabel('Password', { exact: true }).fill('AdminPassword1!');
@@ -273,12 +278,34 @@ test.describe('Sanolet full-stack E2E (real Next.js API + MongoMemoryReplSet + V
     await page.getByRole('link', { name: 'Users & Roles', exact: true }).click();
     const usersTable = page.getByRole('table', { name: 'Users directory' });
     const testerRow = usersTable.locator('tr', { hasText: 'Dr. E2E Tester' });
+    await testerRow.getByRole('button', { name: /edit dr\. e2e tester/i }).click();
+    const editUserDlg = page.getByRole('dialog');
+    await editUserDlg.getByLabel('Email address').fill('e2e.updated@sanolet.com');
+    await editUserDlg.getByRole('button', { name: 'Save changes' }).click();
+    await expect(usersTable).toContainText('e2e.updated@sanolet.com');
+
+    await page.getByRole('tab', { name: /roles & permissions/i }).click();
+    await page.getByRole('button', { name: /^qa\b/i }).click();
+    await page.getByRole('button', { name: 'Save permissions' }).click();
+    await expect(page.getByRole('status')).toContainText(/saved permissions for qa/i);
+
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.getByLabel('Email address').fill('e2e.updated@sanolet.com');
+    await page.getByLabel('Password', { exact: true }).fill('fresh77');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.getByLabel('Email address').fill('admin@sanolet.com');
+    await page.getByLabel('Password', { exact: true }).fill('AdminPassword1!');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByRole('link', { name: 'Users & Roles', exact: true }).click();
     await testerRow.getByRole('button', { name: 'Deactivate' }).click();
     await expect(testerRow).toContainText('Inactive');
 
     await page.getByRole('button', { name: 'Sign out' }).click();
-    await page.getByLabel('Email address').fill('e2e.tester@sanolet.com');
-    await page.getByLabel('Password', { exact: true }).fill('FreshE2ePass9#');
+    await page.getByLabel('Email address').fill('e2e.updated@sanolet.com');
+    await page.getByLabel('Password', { exact: true }).fill('fresh77');
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page.getByRole('alert')).toContainText(/deactivated/i);
 

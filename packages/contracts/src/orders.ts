@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { type ApiErrorCode, ObjectIdStringSchema, PlantSchema } from './common.js';
+import { type ApiErrorCode, OBJECT_ID_REGEX, PlantSchema } from './common.js';
 import { RecentOrderDtoSchema } from './dashboard.js';
 import {
   PROCESS_KEY_REGEX,
@@ -217,11 +217,18 @@ export const CreateSalesOrderInputSchema = z
     plant: PlantSchema,
     productType: ProductTypeSchema,
     orderDate: IsoDateStringSchema,
-    partyName: z.string().trim().min(1, 'Party name is required').max(160),
-    productId: ObjectIdStringSchema,
+    partyName: z.string().trim().min(1, 'Please enter party name').max(160),
+    productId: z
+      .string()
+      .min(1, 'Please select a brand')
+      .regex(OBJECT_ID_REGEX, 'Please select a valid brand'),
     qtyBox: OptionalPositiveInt,
     qtyStrip: OptionalPositiveInt,
-    qtyNos: z.coerce.number().int().min(1, 'Quantity of nos must be at least 1').max(1_000_000_000),
+    qtyNos: z.coerce
+      .number({ invalid_type_error: 'Please enter quantity of nos' })
+      .int()
+      .min(1, 'Please enter quantity of nos (at least 1)')
+      .max(1_000_000_000),
     shelfLifeMonths: ShelfLifeMonthsSchema,
     rate: z.coerce.number().min(0).max(1_000_000).nullable().optional(),
     remarks: z.string().trim().max(1000).optional(),

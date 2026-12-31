@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { BrandLockup } from '@/shared/components/BrandLogo';
 import { Button } from '@/shared/components/ui/Button';
-import { Card, Input } from '@/shared/components/ui/primitives';
+import { Card, Input, PasswordInput } from '@/shared/components/ui/primitives';
 import { useToast } from '@/shared/components/ui/Toast';
 import { mapErrorMessage } from '@/shared/lib/utils';
 
@@ -81,9 +81,9 @@ export function LoginPage() {
             <label htmlFor="login-password" className="block text-xs font-semibold text-ink">
               Password
             </label>
-            <Input
+            <PasswordInput
               id="login-password"
-              type="password"
+              toggleLabel="entry"
               autoComplete="current-password"
               placeholder="Enter your password"
               aria-invalid={Boolean(errors.password)}
